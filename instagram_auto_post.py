@@ -18,6 +18,7 @@ import anthropic
 
 # ---------- CONFIG ----------
 GDRIVE_FOLDER_ID = os.environ["GDRIVE_FOLDER_ID"]      # ID da pasta 'fila'
+GDRIVE_POSTED_FOLDER_ID = os.environ["GDRIVE_POSTED_FOLDER_ID"]  # ID da pasta 'ja_postado'
 IG_USER_ID = os.environ["IG_USER_ID"]                   # 38392192207095844
 IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN"]
 ANTHROPIC_API_KEY = os.environ["ANTHROPIC_API_KEY"]
@@ -57,8 +58,14 @@ def make_public(drive, file_id):
     return f"https://drive.google.com/uc?export=download&id={file_id}"
 
 
-def delete_file(drive, file_id):
-    drive.files().update(fileId=file_id, body={"trashed": True}).execute()
+def move_to_posted(drive, file_id):
+    """Move o arquivo da pasta 'fila' para 'ja_postado' (não exige ser dono do arquivo)."""
+    drive.files().update(
+        fileId=file_id,
+        addParents=GDRIVE_POSTED_FOLDER_ID,
+        removeParents=GDRIVE_FOLDER_ID,
+        fields="id, parents",
+    ).execute()
 
 
 # ---------- LEGENDA COM IA ----------
@@ -152,8 +159,8 @@ def main():
     resultado = publicar(container_id)
     print(f"Publicado com sucesso: {resultado}")
 
-    delete_file(drive, arquivo["id"])
-    print(f"Arquivo '{nome}' removido da fila.")
+    move_to_posted(drive, arquivo["id"])
+    print(f"Arquivo '{nome}' movido para 'ja_postado'.")
 
 
 if __name__ == "__main__":
