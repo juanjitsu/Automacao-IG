@@ -85,7 +85,8 @@ def gerar_legenda(nome_arquivo):
         max_tokens=300,
         messages=[{"role": "user", "content": prompt}],
     )
-    return msg.content[0].text.strip()
+    legenda = msg.content[0].text.strip()
+    return f"{legenda}\n#turtlesouplab"
 
 
 # ---------- INSTAGRAM ----------
