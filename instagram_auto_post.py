@@ -122,6 +122,8 @@ def publicar(container_id):
         endpoint,
         data={"creation_id": container_id, "access_token": IG_ACCESS_TOKEN},
     )
+    if r.status_code != 200:
+        print(f"Erro ao publicar: {r.text}")
     r.raise_for_status()
     return r.json()
 
@@ -143,10 +145,9 @@ def main():
     url_publica = make_public(drive, arquivo["id"])
     legenda = gerar_legenda(nome)
 
-    container_id = criar_container(url_publica, legenda, is_video)
+     container_id = criar_container(url_publica, legenda, is_video)
 
-    if is_video:
-        aguardar_processamento(container_id)
+    aguardar_processamento(container_id)
 
     resultado = publicar(container_id)
     print(f"Publicado com sucesso: {resultado}")
