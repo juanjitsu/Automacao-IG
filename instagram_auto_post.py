@@ -58,7 +58,7 @@ def make_public(drive, file_id):
 
 
 def delete_file(drive, file_id):
-    drive.files().delete(fileId=file_id).execute()
+    drive.files().update(fileId=file_id, body={"trashed": True}).execute()
 
 
 # ---------- LEGENDA COM IA ----------
