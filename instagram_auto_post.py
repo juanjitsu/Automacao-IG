@@ -72,12 +72,13 @@ def move_to_posted(drive, file_id):
 def gerar_legenda(nome_arquivo):
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
     prompt = f"""
-    Crie uma legenda curta para um post de Instagram de day trading (futuros, metodologia ICT).
-    Nome do arquivo/contexto: {nome_arquivo}
-    Estilo: direto, motivacional, menciona o setup se identificável no nome
+    Write a short Instagram caption for a day trading post (futures, ICT methodology).
+    File name/context: {nome_arquivo}
+    Style: direct, motivational, mention the setup if identifiable from the file name
     (Turtle Soup, FVG, Order Block, Breaker Block, Silver Bullet).
-    Inclua de 5 a 8 hashtags relevantes de trading no final.
-    Responda APENAS com a legenda final, sem explicações.
+    Write the caption in English.
+    Include 5 to 8 relevant trading hashtags at the end.
+    Reply with ONLY the final caption, no explanations.
     """
     msg = client.messages.create(
         model="claude-sonnet-4-6",
