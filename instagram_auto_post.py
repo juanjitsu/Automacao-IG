@@ -96,6 +96,30 @@ def get_next_group(drive):
 
     conteudo.sort(key=indice_no_carrossel)  # ordem correta dentro do carrossel
 
+    # --- Compatibilidade com a nomeação antiga ---
+    # Antes do marcador '.thumb.', a thumbnail tinha exatamente o mesmo nome base do
+    # vídeo (ex: 04_perfil_ABC.mp4 + 04_perfil_ABC.jpg). Sem este tratamento, esses
+    # pares antigos seriam contados como 2 itens e viravam um "carrossel" falso.
+    bases_de_video = {
+        os.path.splitext(f["name"])[0]
+        for f in conteudo
+        if f["mimeType"].startswith("video/")
+    }
+    if bases_de_video:
+        conteudo_real, thumbs_legadas = [], []
+        for f in conteudo:
+            eh_imagem = f["mimeType"].startswith("image/")
+            base = os.path.splitext(f["name"])[0]
+            if eh_imagem and base in bases_de_video:
+                thumbs_legadas.append(f)
+            else:
+                conteudo_real.append(f)
+        if thumbs_legadas:
+            print(f"  ({len(thumbs_legadas)} thumbnail(s) na nomeação antiga "
+                  f"reconhecida(s) e ignorada(s) como conteúdo)")
+        conteudo = conteudo_real
+        thumbs.extend(thumbs_legadas)
+
     return {
         "prefixo": prefixo_mais_antigo,
         "conteudo": conteudo,
@@ -212,22 +236,32 @@ def criar_container_carrossel(children_ids, caption):
 
 
 # ---------- COMUM ----------
-def aguardar_processamento(container_id, timeout=180):
-    """Necessário para vídeos (e para o container pai de carrossel) - espera status FINISHED."""
+def aguardar_processamento(container_id, timeout=300, descricao=""):
+    """Necessário para vídeos (e para o container pai de carrossel) - espera status FINISHED.
+    Em caso de erro, mostra o motivo retornado pelo Instagram, não só o ID do container."""
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{container_id}"
     start = time.time()
     while time.time() - start < timeout:
         r = requests.get(
             endpoint,
-            params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
+            params={
+                "fields": "status_code,status",
+                "access_token": IG_ACCESS_TOKEN,
+            },
         )
-        status = r.json().get("status_code")
+        dados = r.json()
+        status = dados.get("status_code")
         if status == "FINISHED":
             return True
         if status == "ERROR":
-            raise Exception(f"Erro no processamento do container {container_id}.")
+            detalhe = dados.get("status", "sem detalhes retornados pela API")
+            raise Exception(
+                f"Erro no processamento do container {descricao or container_id}: {detalhe}"
+            )
         time.sleep(10)
-    raise TimeoutError(f"Timeout esperando processamento do container {container_id}.")
+    raise TimeoutError(
+        f"Timeout ({timeout}s) esperando processamento de {descricao or container_id}."
+    )
 
 
 def publicar(container_id):
@@ -271,19 +305,19 @@ def main():
             url_publica = make_public(drive, item["id"])
             child_id = criar_child_container(url_publica, is_video)
             if is_video:
-                aguardar_processamento(child_id)
+                aguardar_processamento(child_id, descricao=item["name"])
             children_ids.append(child_id)
             print(f"  Container filho criado: {item['name']} -> {child_id}")
 
         container_id = criar_container_carrossel(children_ids, legenda)
-        aguardar_processamento(container_id)
+        aguardar_processamento(container_id, descricao="container pai do carrossel")
     else:
         item = conteudo[0]
         is_video = item["mimeType"].startswith("video/")
         url_publica = make_public(drive, item["id"])
         container_id = criar_container_simples(url_publica, legenda, is_video)
         if is_video:
-            aguardar_processamento(container_id)
+            aguardar_processamento(container_id, descricao=item["name"])
 
     resultado = publicar(container_id)
     print(f"Publicado com sucesso: {resultado}")
