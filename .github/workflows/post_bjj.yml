@@ -1,12 +1,13 @@
-name: Post to Instagram (BJJ)
+name: Instagram Auto Post (BJJ)
 
 # Reaproveita o MESMO instagram_auto_post.py da conta de trading — a diferença
 # entre as duas contas é só nos secrets e nas variáveis de ambiente abaixo.
-# Ajuste os horários se quiser publicar em momentos diferentes dos da outra conta.
 
 on:
   schedule:
-    - cron: "10 12,18,23 * * *"   # ~09h10, 15h10, 20h10 no horário de Brasília (UTC-3)
+    - cron: "0 12 * * *"   # 09:00 BRT
+    - cron: "0 18 * * *"   # 15:00 BRT
+    - cron: "0 23 * * *"   # 20:00 BRT
   workflow_dispatch:
 
 jobs:
@@ -15,17 +16,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.11"
 
-      - name: Instalar dependências
+      - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Gerar service_account.json
+      - name: Write service account key
         run: echo '${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}' > service_account.json
 
-      - name: Rodar script de postagem
+      - name: Run posting script
         env:
           GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID_BJJ }}
           GDRIVE_POSTED_FOLDER_ID: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
