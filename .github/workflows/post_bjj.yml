@@ -1,0 +1,40 @@
+name: Post to Instagram (BJJ)
+
+# Reaproveita o MESMO instagram_auto_post.py da conta de trading — a diferença
+# entre as duas contas é só nos secrets e nas variáveis de ambiente abaixo.
+# Ajuste os horários se quiser publicar em momentos diferentes dos da outra conta.
+
+on:
+  schedule:
+    - cron: "10 12,18,23 * * *"   # ~09h10, 15h10, 20h10 no horário de Brasília (UTC-3)
+  workflow_dispatch:
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Gerar service_account.json
+        run: echo '${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}' > service_account.json
+
+      - name: Rodar script de postagem
+        env:
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID_BJJ }}
+          GDRIVE_POSTED_FOLDER_ID: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID_BJJ }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN_BJJ }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IG_HASHTAG: bjjcreative
+          CAPTION_TOPIC: >-
+            a Brazilian Jiu-Jitsu post. Mention the technique, position or
+            submission if identifiable from the file name or context (guard
+            passes, submissions, takedowns, competition footage, training tips).
+        run: python instagram_auto_post.py
