@@ -39,6 +39,19 @@ def get_drive_service():
     return build("drive", "v3", credentials=creds)
 
 
+def indice_no_carrossel(arquivo):
+    """
+    Extrai o índice do item dentro do carrossel a partir do nome
+    ({NN}_{post_id}__{indice}__{uploader}.{ext}) para ordenar numericamente.
+    Ordenação por texto colocaria o item 10 antes do item 2.
+    Se não conseguir extrair, cai de volta para o nome do arquivo.
+    """
+    m = re.match(r"^\d+_.*?__(\d+)__", arquivo["name"])
+    if m:
+        return (0, int(m.group(1)), "")
+    return (1, 0, arquivo["name"])
+
+
 def get_next_group(drive):
     """
     Retorna o próximo grupo de arquivos da fila: todos os arquivos que compartilham
@@ -81,7 +94,7 @@ def get_next_group(drive):
         elif f["mimeType"].startswith(("image/", "video/")):
             conteudo.append(f)
 
-    conteudo.sort(key=lambda f: f["name"])  # ordem estável dentro do carrossel
+    conteudo.sort(key=indice_no_carrossel)  # ordem correta dentro do carrossel
 
     return {
         "prefixo": prefixo_mais_antigo,
