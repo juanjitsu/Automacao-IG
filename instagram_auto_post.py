@@ -1,15 +1,18 @@
 """
 Automação de postagem no Instagram - @turtlesouplab
 Fluxo:
-1. Lista arquivos na pasta 'fila' do Google Drive (ordenados por prefixo numérico: 01_, 02_...)
-2. Pega o arquivo mais antigo da fila
-3. Gera legenda com IA (Claude) baseada no nome do arquivo
-4. Torna o arquivo publicamente acessível (link direto) no Drive
-5. Cria container de mídia no Instagram e publica
-6. Se publicado com sucesso, deleta o arquivo do Drive
+1. Lista arquivos na pasta 'fila' do Google Drive, agrupados pelo prefixo numérico
+   (01_, 02_...) — todos os arquivos com o mesmo prefixo pertencem ao mesmo post.
+2. Dentro de um grupo, separa: conteúdo real (será postado), thumbnails (nunca
+   postadas, reconhecidas pelo marcador '.thumb.' no nome) e .description (legenda
+   original, se existir).
+3. Se o grupo tiver 1 arquivo de conteúdo -> post simples (imagem ou Reel).
+   Se tiver 2+ arquivos de conteúdo -> carrossel (containers filhos + container pai).
+4. Gera legenda com IA (Claude), publica, e arquiva tudo do grupo em 'ja_postado'.
 """
 
 import os
+import re
 import time
 import requests
 from googleapiclient.discovery import build
@@ -36,12 +39,14 @@ def get_drive_service():
     return build("drive", "v3", credentials=creds)
 
 
-def get_next_file(drive):
+def get_next_group(drive):
     """
-    Retorna o próximo post da fila. Agrupa arquivos pelo nome base (sem extensão)
-    para que vídeo + thumbnail do mesmo post sejam tratados como uma unidade só
-    (a thumbnail nunca é postada sozinha, é só um acessório do vídeo).
-    Retorna (arquivo_para_postar, arquivo_thumbnail_ou_None).
+    Retorna o próximo grupo de arquivos da fila: todos os arquivos que compartilham
+    o mesmo prefixo numérico (NN_) pertencem ao mesmo post. Classifica cada arquivo em:
+    - conteudo: será postado (imagem ou vídeo real)
+    - thumbs: nunca postada, reconhecida pelo marcador '.thumb.' no nome
+    - desc: arquivo .description com a legenda original, se existir
+    Retorna None se a fila estiver vazia.
     """
     results = drive.files().list(
         q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false",
@@ -49,38 +54,41 @@ def get_next_file(drive):
         orderBy="name",
     ).execute()
     files = results.get("files", [])
-    midias = [f for f in files if f["mimeType"].startswith(("image/", "video/"))]
-    if not midias:
-        return None, None
+    if not files:
+        return None
 
     grupos = {}
-    for f in midias:
-        base = os.path.splitext(f["name"])[0]
-        grupos.setdefault(base, []).append(f)
+    for f in files:
+        m = re.match(r"^(\d+)_", f["name"])
+        if not m:
+            continue  # ignora arquivos fora do padrão de nomeação
+        prefixo = m.group(1)
+        grupos.setdefault(prefixo, []).append(f)
 
-    base_mais_antigo = sorted(grupos.keys())[0]
-    arquivos_grupo = grupos[base_mais_antigo]
-
-    video = next((f for f in arquivos_grupo if f["mimeType"].startswith("video/")), None)
-    imagem = next((f for f in arquivos_grupo if f["mimeType"].startswith("image/")), None)
-
-    if video:
-        return video, imagem  # posta o vídeo; a imagem (thumbnail) não é postada
-    return imagem, None  # post de imagem avulsa, sem vídeo associado
-
-
-def get_legenda_original(drive, nome_arquivo):
-    """Procura um arquivo .description com o mesmo nome base e retorna seu texto, se existir."""
-    base = os.path.splitext(nome_arquivo)[0]
-    results = drive.files().list(
-        q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false and name = '{base}.description'",
-        fields="files(id, name)",
-    ).execute()
-    arquivos = results.get("files", [])
-    if not arquivos:
+    if not grupos:
         return None
-    conteudo = drive.files().get_media(fileId=arquivos[0]["id"]).execute()
-    return arquivos[0]["id"], conteudo.decode("utf-8", errors="ignore")
+
+    prefixo_mais_antigo = sorted(grupos.keys())[0]
+    arquivos_grupo = grupos[prefixo_mais_antigo]
+
+    conteudo, thumbs, desc = [], [], None
+    for f in arquivos_grupo:
+        nome = f["name"]
+        if nome.endswith(".description"):
+            desc = f
+        elif ".thumb." in nome:
+            thumbs.append(f)
+        elif f["mimeType"].startswith(("image/", "video/")):
+            conteudo.append(f)
+
+    conteudo.sort(key=lambda f: f["name"])  # ordem estável dentro do carrossel
+
+    return {
+        "prefixo": prefixo_mais_antigo,
+        "conteudo": conteudo,
+        "thumbs": thumbs,
+        "desc": desc,
+    }
 
 
 def make_public(drive, file_id):
@@ -139,8 +147,8 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
     return f"{legenda}\n#turtlesouplab"
 
 
-# ---------- INSTAGRAM ----------
-def criar_container(media_url, caption, is_video):
+# ---------- INSTAGRAM: POST SIMPLES ----------
+def criar_container_simples(media_url, caption, is_video):
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
     payload = {
         "caption": caption,
@@ -157,8 +165,42 @@ def criar_container(media_url, caption, is_video):
     return r.json()["id"]
 
 
+# ---------- INSTAGRAM: CARROSSEL ----------
+def criar_child_container(media_url, is_video):
+    """Container filho de um item do carrossel. Sem legenda — a legenda vai só no pai.
+    Vídeos em carrossel usam media_type=VIDEO (não REELS, que só existe para post simples)."""
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
+    payload = {
+        "is_carousel_item": "true",
+        "access_token": IG_ACCESS_TOKEN,
+    }
+    if is_video:
+        payload["media_type"] = "VIDEO"
+        payload["video_url"] = media_url
+    else:
+        payload["image_url"] = media_url
+
+    r = requests.post(endpoint, data=payload)
+    r.raise_for_status()
+    return r.json()["id"]
+
+
+def criar_container_carrossel(children_ids, caption):
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
+    payload = {
+        "media_type": "CAROUSEL",
+        "children": ",".join(children_ids),
+        "caption": caption,
+        "access_token": IG_ACCESS_TOKEN,
+    }
+    r = requests.post(endpoint, data=payload)
+    r.raise_for_status()
+    return r.json()["id"]
+
+
+# ---------- COMUM ----------
 def aguardar_processamento(container_id, timeout=180):
-    """Necessário para vídeos - espera o status ficar FINISHED."""
+    """Necessário para vídeos (e para o container pai de carrossel) - espera status FINISHED."""
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{container_id}"
     start = time.time()
     while time.time() - start < timeout:
@@ -170,9 +212,9 @@ def aguardar_processamento(container_id, timeout=180):
         if status == "FINISHED":
             return True
         if status == "ERROR":
-            raise Exception("Erro no processamento do container do Instagram.")
+            raise Exception(f"Erro no processamento do container {container_id}.")
         time.sleep(10)
-    raise TimeoutError("Timeout esperando processamento do vídeo.")
+    raise TimeoutError(f"Timeout esperando processamento do container {container_id}.")
 
 
 def publicar(container_id):
@@ -190,40 +232,56 @@ def publicar(container_id):
 # ---------- FLUXO PRINCIPAL ----------
 def main():
     drive = get_drive_service()
-    arquivo, thumbnail = get_next_file(drive)
+    grupo = get_next_group(drive)
 
-    if not arquivo:
+    if not grupo or not grupo["conteudo"]:
         print("Fila vazia. Nada para postar.")
         return
 
-    nome = arquivo["name"]
-    is_video = arquivo["mimeType"].startswith("video/")
+    conteudo = grupo["conteudo"]
+    is_carrossel = len(conteudo) > 1
 
-    print(f"Processando: {nome} ({'vídeo' if is_video else 'imagem'})")
+    print(f"Processando grupo {grupo['prefixo']}: {len(conteudo)} item(ns) de conteúdo "
+          f"({'CARROSSEL' if is_carrossel else 'post simples'})")
 
-    resultado_desc = get_legenda_original(drive, nome)
-    desc_id, legenda_original = resultado_desc if resultado_desc else (None, None)
+    legenda_original = None
+    if grupo["desc"]:
+        bruto = drive.files().get_media(fileId=grupo["desc"]["id"]).execute()
+        legenda_original = bruto.decode("utf-8", errors="ignore")
 
-    url_publica = make_public(drive, arquivo["id"])
-    legenda = gerar_legenda(nome, legenda_original)
+    legenda = gerar_legenda(conteudo[0]["name"], legenda_original)
 
-    container_id = criar_container(url_publica, legenda, is_video)
+    if is_carrossel:
+        children_ids = []
+        for item in conteudo:
+            is_video = item["mimeType"].startswith("video/")
+            url_publica = make_public(drive, item["id"])
+            child_id = criar_child_container(url_publica, is_video)
+            if is_video:
+                aguardar_processamento(child_id)
+            children_ids.append(child_id)
+            print(f"  Container filho criado: {item['name']} -> {child_id}")
 
-    aguardar_processamento(container_id)
+        container_id = criar_container_carrossel(children_ids, legenda)
+        aguardar_processamento(container_id)
+    else:
+        item = conteudo[0]
+        is_video = item["mimeType"].startswith("video/")
+        url_publica = make_public(drive, item["id"])
+        container_id = criar_container_simples(url_publica, legenda, is_video)
+        if is_video:
+            aguardar_processamento(container_id)
 
     resultado = publicar(container_id)
     print(f"Publicado com sucesso: {resultado}")
 
-    move_to_posted(drive, arquivo["id"])
-    print(f"Arquivo '{nome}' movido para 'ja_postado'.")
+    for item in conteudo + grupo["thumbs"]:
+        move_to_posted(drive, item["id"])
+    if grupo["desc"]:
+        move_to_posted(drive, grupo["desc"]["id"])
 
-    if thumbnail:
-        move_to_posted(drive, thumbnail["id"])
-        print(f"Thumbnail '{thumbnail['name']}' movida para 'ja_postado' (não postada).")
-
-    if desc_id:
-        move_to_posted(drive, desc_id)
-        print("Arquivo .description movido para 'ja_postado'.")
+    print(f"Grupo {grupo['prefixo']} movido para 'ja_postado' "
+          f"({len(conteudo)} item(ns) de conteúdo, {len(grupo['thumbs'])} thumbnail(s)).")
 
 
 if __name__ == "__main__":
