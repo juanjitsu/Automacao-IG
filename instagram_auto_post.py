@@ -1,5 +1,5 @@
 """
-Automação de postagem no Instagram - @turtlesouplab
+Automação de postagem no Instagram (multi-conta, via variáveis de ambiente)
 Fluxo:
 1. Lista arquivos na pasta 'fila' do Google Drive, agrupados pelo prefixo numérico
    (01_, 02_...) — todos os arquivos com o mesmo prefixo pertencem ao mesmo post.
@@ -26,6 +26,16 @@ IG_USER_ID = os.environ["IG_USER_ID"]                   # 38392192207095844
 IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN"]
 ANTHROPIC_API_KEY = os.environ["ANTHROPIC_API_KEY"]
 SERVICE_ACCOUNT_FILE = "service_account.json"            # gerado a partir do secret no workflow
+
+# Permite reaproveitar este mesmo script para outras contas/nichos sem duplicar código.
+# Se não forem definidos, mantém o comportamento original (conta de trading).
+IG_HASHTAG = os.environ.get("IG_HASHTAG", "turtlesouplab")
+CAPTION_TOPIC = os.environ.get(
+    "CAPTION_TOPIC",
+    "a day trading post (futures, ICT methodology). Mention the setup if "
+    "identifiable from the file name (Turtle Soup, FVG, Order Block, "
+    "Breaker Block, Silver Bullet).",
+)
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]
 GRAPH_VERSION = "v21.0"
@@ -153,25 +163,30 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
 
     if legenda_original:
         prompt = f"""
-        Here is the original caption from an Instagram trading post (futures, ICT methodology):
+        Here is the original caption from an Instagram post about {CAPTION_TOPIC}
         ---
         {legenda_original}
         ---
-        Lightly rewrite it: keep the same context, meaning, and setup references
-        (Turtle Soup, FVG, Order Block, Breaker Block, Silver Bullet) if present,
-        but change some of the wording so it reads as original content.
+        Lightly rewrite it: keep the same context and meaning, but change the
+        wording so it reads as original content.
+        Use simple, everyday, human vocabulary — write like a real person
+        talking casually, not like marketing copy or an ad. Avoid fancy words,
+        corporate tone, or anything that sounds AI-generated.
         Write it in English, direct and motivational tone.
-        Include 5 to 8 relevant trading hashtags at the end.
+        If the original caption tags or mentions anyone (any "@username"),
+        keep that exact "@username" mention in the rewritten caption — do not
+        remove, change, or paraphrase it.
+        Include 5 to 8 relevant hashtags at the end.
         Reply with ONLY the final caption, no explanations.
         """
     else:
         prompt = f"""
-        Write a short Instagram caption for a day trading post (futures, ICT methodology).
+        Write a short Instagram caption for {CAPTION_TOPIC}
         File name/context: {nome_arquivo}
-        Style: direct, motivational, mention the setup if identifiable from the file name
-        (Turtle Soup, FVG, Order Block, Breaker Block, Silver Bullet).
-        Write the caption in English.
-        Include 5 to 8 relevant trading hashtags at the end.
+        Use simple, everyday, human vocabulary — write like a real person
+        talking casually, not like marketing copy or an ad.
+        Write the caption in English, direct and motivational tone.
+        Include 5 to 8 relevant hashtags at the end.
         Reply with ONLY the final caption, no explanations.
         """
 
@@ -181,7 +196,16 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
         messages=[{"role": "user", "content": prompt}],
     )
     legenda = msg.content[0].text.strip()
-    return f"{legenda}\n#turtlesouplab"
+
+    # Reforço em código: garante que nenhuma @menção da legenda original se perca,
+    # mesmo se a IA não seguir a instrução à risca.
+    if legenda_original:
+        mencoes_originais = re.findall(r"@[\w.]+", legenda_original)
+        for mencao in mencoes_originais:
+            if mencao not in legenda:
+                legenda += f" {mencao}"
+
+    return f"{legenda}\n#{IG_HASHTAG}"
 
 
 # ---------- INSTAGRAM: POST SIMPLES ----------
