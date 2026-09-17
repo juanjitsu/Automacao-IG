@@ -37,16 +37,50 @@ def get_drive_service():
 
 
 def get_next_file(drive):
-    """Retorna o arquivo mais antigo da fila (por prefixo numérico 01_, 02_...)."""
+    """
+    Retorna o próximo post da fila. Agrupa arquivos pelo nome base (sem extensão)
+    para que vídeo + thumbnail do mesmo post sejam tratados como uma unidade só
+    (a thumbnail nunca é postada sozinha, é só um acessório do vídeo).
+    Retorna (arquivo_para_postar, arquivo_thumbnail_ou_None).
+    """
     results = drive.files().list(
         q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false",
         fields="files(id, name, mimeType)",
         orderBy="name",
     ).execute()
     files = results.get("files", [])
-    if not files:
+    midias = [f for f in files if f["mimeType"].startswith(("image/", "video/"))]
+    if not midias:
+        return None, None
+
+    grupos = {}
+    for f in midias:
+        base = os.path.splitext(f["name"])[0]
+        grupos.setdefault(base, []).append(f)
+
+    base_mais_antigo = sorted(grupos.keys())[0]
+    arquivos_grupo = grupos[base_mais_antigo]
+
+    video = next((f for f in arquivos_grupo if f["mimeType"].startswith("video/")), None)
+    imagem = next((f for f in arquivos_grupo if f["mimeType"].startswith("image/")), None)
+
+    if video:
+        return video, imagem  # posta o vídeo; a imagem (thumbnail) não é postada
+    return imagem, None  # post de imagem avulsa, sem vídeo associado
+
+
+def get_legenda_original(drive, nome_arquivo):
+    """Procura um arquivo .description com o mesmo nome base e retorna seu texto, se existir."""
+    base = os.path.splitext(nome_arquivo)[0]
+    results = drive.files().list(
+        q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false and name = '{base}.description'",
+        fields="files(id, name)",
+    ).execute()
+    arquivos = results.get("files", [])
+    if not arquivos:
         return None
-    return files[0]  # já vem ordenado alfabeticamente = ordem numérica
+    conteudo = drive.files().get_media(fileId=arquivos[0]["id"]).execute()
+    return arquivos[0]["id"], conteudo.decode("utf-8", errors="ignore")
 
 
 def make_public(drive, file_id):
@@ -69,17 +103,33 @@ def move_to_posted(drive, file_id):
 
 
 # ---------- LEGENDA COM IA ----------
-def gerar_legenda(nome_arquivo):
+def gerar_legenda(nome_arquivo, legenda_original=None):
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
-    prompt = f"""
-    Write a short Instagram caption for a day trading post (futures, ICT methodology).
-    File name/context: {nome_arquivo}
-    Style: direct, motivational, mention the setup if identifiable from the file name
-    (Turtle Soup, FVG, Order Block, Breaker Block, Silver Bullet).
-    Write the caption in English.
-    Include 5 to 8 relevant trading hashtags at the end.
-    Reply with ONLY the final caption, no explanations.
-    """
+
+    if legenda_original:
+        prompt = f"""
+        Here is the original caption from an Instagram trading post (futures, ICT methodology):
+        ---
+        {legenda_original}
+        ---
+        Lightly rewrite it: keep the same context, meaning, and setup references
+        (Turtle Soup, FVG, Order Block, Breaker Block, Silver Bullet) if present,
+        but change some of the wording so it reads as original content.
+        Write it in English, direct and motivational tone.
+        Include 5 to 8 relevant trading hashtags at the end.
+        Reply with ONLY the final caption, no explanations.
+        """
+    else:
+        prompt = f"""
+        Write a short Instagram caption for a day trading post (futures, ICT methodology).
+        File name/context: {nome_arquivo}
+        Style: direct, motivational, mention the setup if identifiable from the file name
+        (Turtle Soup, FVG, Order Block, Breaker Block, Silver Bullet).
+        Write the caption in English.
+        Include 5 to 8 relevant trading hashtags at the end.
+        Reply with ONLY the final caption, no explanations.
+        """
+
     msg = client.messages.create(
         model="claude-sonnet-4-6",
         max_tokens=300,
@@ -140,7 +190,7 @@ def publicar(container_id):
 # ---------- FLUXO PRINCIPAL ----------
 def main():
     drive = get_drive_service()
-    arquivo = get_next_file(drive)
+    arquivo, thumbnail = get_next_file(drive)
 
     if not arquivo:
         print("Fila vazia. Nada para postar.")
@@ -151,8 +201,11 @@ def main():
 
     print(f"Processando: {nome} ({'vídeo' if is_video else 'imagem'})")
 
+    resultado_desc = get_legenda_original(drive, nome)
+    desc_id, legenda_original = resultado_desc if resultado_desc else (None, None)
+
     url_publica = make_public(drive, arquivo["id"])
-    legenda = gerar_legenda(nome)
+    legenda = gerar_legenda(nome, legenda_original)
 
     container_id = criar_container(url_publica, legenda, is_video)
 
@@ -163,6 +216,14 @@ def main():
 
     move_to_posted(drive, arquivo["id"])
     print(f"Arquivo '{nome}' movido para 'ja_postado'.")
+
+    if thumbnail:
+        move_to_posted(drive, thumbnail["id"])
+        print(f"Thumbnail '{thumbnail['name']}' movida para 'ja_postado' (não postada).")
+
+    if desc_id:
+        move_to_posted(drive, desc_id)
+        print("Arquivo .description movido para 'ja_postado'.")
 
 
 if __name__ == "__main__":
