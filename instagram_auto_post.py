@@ -13,6 +13,7 @@ Fluxo:
 
 import os
 import re
+import random
 import time
 import requests
 from googleapiclient.discovery import build
@@ -51,6 +52,41 @@ def get_drive_service():
         SERVICE_ACCOUNT_FILE, scopes=SCOPES
     )
     return build("drive", "v3", credentials=creds)
+
+
+def extrair_perfil(nome_arquivo):
+    """
+    Extrai o nome do perfil/uploader a partir do nome do arquivo. Tanto o padrão
+    do yt-dlp ({post_id}__{media_id}__{uploader}) quanto o do gallery-dl
+    ({shortcode}__{num}__{username}) colocam o perfil como último segmento antes
+    da extensão — então isso funciona para os dois casos.
+    """
+    base = nome_arquivo
+    if base.endswith(".description"):
+        base = base[: -len(".description")]
+    else:
+        base = os.path.splitext(base)[0]
+        if base.endswith(".thumb"):
+            base = base[: -len(".thumb")]
+    partes = base.split("__")
+    return partes[-1] if len(partes) >= 2 else "desconhecido"
+
+
+def obter_ultimo_perfil_postado(drive):
+    """Consulta a pasta 'ja_postado' e retorna o perfil do arquivo mais recente,
+    pra evitar postar dois posts seguidos do mesmo perfil. Retorna None se a
+    pasta estiver vazia (primeira publicação)."""
+    results = drive.files().list(
+        q=f"'{GDRIVE_POSTED_FOLDER_ID}' in parents and trashed = false",
+        fields="files(name, modifiedTime)",
+        orderBy="modifiedTime desc",
+        pageSize=10,
+    ).execute()
+    for f in results.get("files", []):
+        if f["name"].endswith(".description"):
+            continue
+        return extrair_perfil(f["name"])
+    return None
 
 
 def indice_no_carrossel(arquivo):
@@ -95,8 +131,23 @@ def get_next_group(drive):
     if not grupos:
         return None
 
-    prefixo_mais_antigo = sorted(grupos.keys())[0]
-    arquivos_grupo = grupos[prefixo_mais_antigo]
+    ultimo_perfil = obter_ultimo_perfil_postado(drive)
+
+    # Perfil de cada grupo = perfil do primeiro arquivo dele (todos os itens de
+    # um mesmo post são sempre do mesmo perfil).
+    perfil_por_grupo = {
+        prefixo: extrair_perfil(arquivos[0]["name"])
+        for prefixo, arquivos in grupos.items()
+    }
+
+    candidatos = [p for p in grupos if perfil_por_grupo[p] != ultimo_perfil]
+    if not candidatos:
+        # Só sobrou o mesmo perfil do último post (ou é a primeira publicação) —
+        # sem alternativa, usa todos os grupos mesmo.
+        candidatos = list(grupos.keys())
+
+    prefixo_escolhido = random.choice(candidatos)
+    arquivos_grupo = grupos[prefixo_escolhido]
 
     conteudo, thumbs, desc = [], [], None
     for f in arquivos_grupo:
@@ -135,7 +186,7 @@ def get_next_group(drive):
         thumbs.extend(thumbs_legadas)
 
     return {
-        "prefixo": prefixo_mais_antigo,
+        "prefixo": prefixo_escolhido,
         "conteudo": conteudo,
         "thumbs": thumbs,
         "desc": desc,
