@@ -39,4 +39,5 @@ jobs:
             a Brazilian Jiu-Jitsu post. Mention the technique, position or
             submission if identifiable from the file name or context (guard
             passes, submissions, takedowns, competition footage, training tips).
+          REPOST_TO_STORY_ON_PUBLISH: "true"
         run: python instagram_auto_post.py
