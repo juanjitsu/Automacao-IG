@@ -295,7 +295,7 @@ def repostar_no_story(media_url, is_video, descricao=""):
 
 
 # ---------- COMUM ----------
-def aguardar_processamento(container_id, timeout=300, descricao=""):
+def aguardar_processamento(container_id, timeout=600, descricao=""):
     """Necessário para vídeos (e para o container pai de carrossel) - espera status FINISHED.
     Em caso de erro, mostra o motivo retornado pelo Instagram, não só o ID do container."""
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{container_id}"
