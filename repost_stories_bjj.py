@@ -51,7 +51,7 @@ def listar_posts_elegiveis():
     }
     posts = []
     while endpoint:
-        r = requests.get(endpoint, params=params)
+        r = requests.get(endpoint, params=params, timeout=30)
         r.raise_for_status()
         dados = r.json()
         posts.extend(dados.get("data", []))
@@ -78,7 +78,7 @@ def criar_container_story(media_url, is_video):
         payload["video_url"] = media_url
     else:
         payload["image_url"] = media_url
-    r = requests.post(endpoint, data=payload)
+    r = requests.post(endpoint, data=payload, timeout=30)
     r.raise_for_status()
     return r.json()["id"]
 
@@ -90,6 +90,7 @@ def aguardar_processamento(container_id, timeout=300):
         r = requests.get(
             endpoint,
             params={"fields": "status_code,status", "access_token": IG_ACCESS_TOKEN},
+            timeout=30,
         )
         dados = r.json()
         status = dados.get("status_code")
@@ -106,23 +107,26 @@ def publicar(container_id):
     r = requests.post(
         endpoint,
         data={"creation_id": container_id, "access_token": IG_ACCESS_TOKEN},
+        timeout=30,
     )
     r.raise_for_status()
     return r.json()
 
 
 def main():
+    print("Iniciando busca de posts elegíveis...", flush=True)
     ja_repostados = carregar_ja_repostados()
     elegiveis = listar_posts_elegiveis()
+    print(f"{len(elegiveis)} post(s) elegível(is) encontrado(s).", flush=True)
 
     if not elegiveis:
-        print("Nenhum post elegível encontrado na conta (fora carrosséis).")
+        print("Nenhum post elegível encontrado na conta (fora carrosséis).", flush=True)
         return
 
     pendentes = [p for p in elegiveis if p["id"] not in ja_repostados]
 
     if not pendentes:
-        print("Todos os posts já foram repostados nesse ciclo. Reiniciando a fila.")
+        print("Todos os posts já foram repostados nesse ciclo. Reiniciando a fila.", flush=True)
         reiniciar_ciclo()
         pendentes = elegiveis
 
@@ -132,23 +136,22 @@ def main():
     for candidato in pendentes:
         is_video = candidato["media_type"] == "VIDEO"
         print(f"Tentando repostar no Story: {candidato['id']} "
-              f"(publicado em {candidato['timestamp']})")
+              f"(publicado em {candidato['timestamp']})", flush=True)
 
         try:
             container_id = criar_container_story(candidato["media_url"], is_video)
-            if is_video:
-                aguardar_processamento(container_id)
+            aguardar_processamento(container_id)
             publicar(container_id)
         except Exception as e:
-            print(f"  Falhou, pulando este post: {e}")
+            print(f"  Falhou, pulando este post: {e}", flush=True)
             registrar_repostado(candidato["id"])  # não tenta de novo
             continue
 
         registrar_repostado(candidato["id"])
-        print("Repostado com sucesso.")
+        print("Repostado com sucesso.", flush=True)
         return
 
-    print("Nenhum post pendente pôde ser repostado nesta execução (todos falharam).")
+    print("Nenhum post pendente pôde ser repostado nesta execução (todos falharam).", flush=True)
 
 
 if __name__ == "__main__":
