@@ -126,18 +126,29 @@ def main():
         reiniciar_ciclo()
         pendentes = elegiveis
 
-    escolhido = pendentes[0]
-    is_video = escolhido["media_type"] == "VIDEO"
+    # Tenta cada pendente em ordem; se um falhar (ex: media_url expirada em post
+    # antigo), marca como processado para não travar nele para sempre e tenta o
+    # próximo, até um dar certo ou a fila acabar.
+    for candidato in pendentes:
+        is_video = candidato["media_type"] == "VIDEO"
+        print(f"Tentando repostar no Story: {candidato['id']} "
+              f"(publicado em {candidato['timestamp']})")
 
-    print(f"Repostando no Story: {escolhido['id']} (publicado em {escolhido['timestamp']})")
+        try:
+            container_id = criar_container_story(candidato["media_url"], is_video)
+            if is_video:
+                aguardar_processamento(container_id)
+            publicar(container_id)
+        except Exception as e:
+            print(f"  Falhou, pulando este post: {e}")
+            registrar_repostado(candidato["id"])  # não tenta de novo
+            continue
 
-    container_id = criar_container_story(escolhido["media_url"], is_video)
-    if is_video:
-        aguardar_processamento(container_id)
-    publicar(container_id)
-    registrar_repostado(escolhido["id"])
+        registrar_repostado(candidato["id"])
+        print("Repostado com sucesso.")
+        return
 
-    print("Repostado com sucesso.")
+    print("Nenhum post pendente pôde ser repostado nesta execução (todos falharam).")
 
 
 if __name__ == "__main__":
