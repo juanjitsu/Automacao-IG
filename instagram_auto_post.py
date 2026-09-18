@@ -37,6 +37,10 @@ CAPTION_TOPIC = os.environ.get(
     "Breaker Block, Silver Bullet).",
 )
 
+# Se "true", além do post no feed, republica automaticamente o mesmo conteúdo
+# (primeiro item, se for carrossel) nos Stories da mesma conta.
+REPOST_TO_STORY_ON_PUBLISH = os.environ.get("REPOST_TO_STORY_ON_PUBLISH", "false").lower() == "true"
+
 SCOPES = ["https://www.googleapis.com/auth/drive"]
 GRAPH_VERSION = "v21.0"
 
@@ -259,6 +263,37 @@ def criar_container_carrossel(children_ids, caption):
     return r.json()["id"]
 
 
+# ---------- INSTAGRAM: STORY ----------
+def criar_container_story(media_url, is_video):
+    """Stories não aceitam legenda nem link/sticker via API — só a mídia em si."""
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
+    payload = {
+        "media_type": "STORIES",
+        "access_token": IG_ACCESS_TOKEN,
+    }
+    if is_video:
+        payload["video_url"] = media_url
+    else:
+        payload["image_url"] = media_url
+
+    r = requests.post(endpoint, data=payload)
+    r.raise_for_status()
+    return r.json()["id"]
+
+
+def repostar_no_story(media_url, is_video, descricao=""):
+    """Publica a mesma mídia do post recém-feito também no Story.
+    Não interrompe o fluxo principal se falhar — só avisa no log."""
+    try:
+        container_id = criar_container_story(media_url, is_video)
+        if is_video:
+            aguardar_processamento(container_id, descricao=f"story de {descricao}")
+        publicar(container_id)
+        print(f"  Repostado no Story: {descricao}")
+    except Exception as e:
+        print(f"  AVISO: falha ao repostar no Story ({descricao}): {e}")
+
+
 # ---------- COMUM ----------
 def aguardar_processamento(container_id, timeout=300, descricao=""):
     """Necessário para vídeos (e para o container pai de carrossel) - espera status FINISHED.
@@ -322,11 +357,15 @@ def main():
 
     legenda = gerar_legenda(conteudo[0]["name"], legenda_original)
 
+    primeiro_url, primeiro_is_video = None, None
+
     if is_carrossel:
         children_ids = []
         for item in conteudo:
             is_video = item["mimeType"].startswith("video/")
             url_publica = make_public(drive, item["id"])
+            if primeiro_url is None:
+                primeiro_url, primeiro_is_video = url_publica, is_video
             child_id = criar_child_container(url_publica, is_video)
             if is_video:
                 aguardar_processamento(child_id, descricao=item["name"])
@@ -339,12 +378,16 @@ def main():
         item = conteudo[0]
         is_video = item["mimeType"].startswith("video/")
         url_publica = make_public(drive, item["id"])
+        primeiro_url, primeiro_is_video = url_publica, is_video
         container_id = criar_container_simples(url_publica, legenda, is_video)
         if is_video:
             aguardar_processamento(container_id, descricao=item["name"])
 
     resultado = publicar(container_id)
     print(f"Publicado com sucesso: {resultado}")
+
+    if REPOST_TO_STORY_ON_PUBLISH:
+        repostar_no_story(primeiro_url, primeiro_is_video, descricao=conteudo[0]["name"])
 
     for item in conteudo + grupo["thumbs"]:
         move_to_posted(drive, item["id"])
