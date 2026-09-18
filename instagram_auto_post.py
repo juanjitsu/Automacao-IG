@@ -15,6 +15,7 @@ import os
 import re
 import random
 import time
+import datetime
 import requests
 from googleapiclient.discovery import build
 from google.oauth2 import service_account
@@ -203,12 +204,17 @@ def make_public(drive, file_id):
 
 
 def move_to_posted(drive, file_id):
-    """Move o arquivo da pasta 'fila' para 'ja_postado' (não exige ser dono do arquivo)."""
+    """Move o arquivo da pasta 'fila' para 'ja_postado' (não exige ser dono do arquivo).
+    Também força a atualização de 'modifiedTime': o Drive NÃO atualiza esse campo
+    automaticamente só por reparentar um arquivo, e obter_ultimo_perfil_postado()
+    depende dele pra saber qual foi o post mais recente."""
+    agora = datetime.datetime.now(datetime.timezone.utc).isoformat()
     drive.files().update(
         fileId=file_id,
         addParents=GDRIVE_POSTED_FOLDER_ID,
         removeParents=GDRIVE_FOLDER_ID,
-        fields="id, parents",
+        body={"modifiedTime": agora},
+        fields="id, parents, modifiedTime",
     ).execute()
 
 
