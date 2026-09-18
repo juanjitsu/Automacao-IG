@@ -337,8 +337,7 @@ def repostar_no_story(media_url, is_video, descricao=""):
     Não interrompe o fluxo principal se falhar — só avisa no log."""
     try:
         container_id = criar_container_story(media_url, is_video)
-        if is_video:
-            aguardar_processamento(container_id, descricao=f"story de {descricao}")
+        aguardar_processamento(container_id, descricao=f"story de {descricao}")
         publicar(container_id)
         print(f"  Repostado no Story: {descricao}")
     except Exception as e:
@@ -418,8 +417,7 @@ def main():
             if primeiro_url is None:
                 primeiro_url, primeiro_is_video = url_publica, is_video
             child_id = criar_child_container(url_publica, is_video)
-            if is_video:
-                aguardar_processamento(child_id, descricao=item["name"])
+            aguardar_processamento(child_id, descricao=item["name"])
             children_ids.append(child_id)
             print(f"  Container filho criado: {item['name']} -> {child_id}")
 
@@ -431,8 +429,7 @@ def main():
         url_publica = make_public(drive, item["id"])
         primeiro_url, primeiro_is_video = url_publica, is_video
         container_id = criar_container_simples(url_publica, legenda, is_video)
-        if is_video:
-            aguardar_processamento(container_id, descricao=item["name"])
+        aguardar_processamento(container_id, descricao=item["name"])
 
     resultado = publicar(container_id)
     print(f"Publicado com sucesso: {resultado}")
