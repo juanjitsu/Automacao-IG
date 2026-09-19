@@ -46,4 +46,89 @@ def reiniciar_ciclo():
 
 
 def listar_posts_elegiveis():
-    """Bus
+    """Busca os posts já publicados no feed (imagem ou vídeo/reel, sem carrossel),
+    do mais antigo para o mais novo."""
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
+    params = {
+        "fields": "id,media_type,media_product_type,media_url,timestamp",
+        "access_token": IG_ACCESS_TOKEN,
+        "limit": 100,
+    }
+    posts = []
+    while endpoint:
+        r = requests.get(endpoint, params=params, timeout=30)
+        r.raise_for_status()
+        dados = r.json()
+        posts.extend(dados.get("data", []))
+        endpoint = dados.get("paging", {}).get("next")
+        params = None  # a URL "next" já vem com todos os parâmetros embutidos
+
+    limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
+
+    elegiveis = []
+    for p in posts:
+        if p.get("media_type") not in ("IMAGE", "VIDEO"):
+            continue
+        if p.get("media_product_type") not in ("FEED", "REELS"):
+            continue
+        if not p.get("media_url"):
+            continue
+
+        if p["media_type"] == "IMAGE":
+            publicado_em = datetime.datetime.fromisoformat(p["timestamp"])
+            if publicado_em < limite_recencia:
+                continue
+
+        elegiveis.append(p)
+
+    elegiveis.sort(key=lambda p: p["timestamp"])  # mais antigo primeiro
+    return elegiveis
+
+
+def criar_container_story(media_url, is_video):
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
+    payload = {
+        "media_type": "STORIES",
+        "access_token": IG_ACCESS_TOKEN,
+    }
+    if is_video:
+        payload["video_url"] = media_url
+    else:
+        payload["image_url"] = media_url
+    r = requests.post(endpoint, data=payload, timeout=30)
+    r.raise_for_status()
+    return r.json()["id"]
+
+
+def aguardar_processamento(container_id, timeout=300):
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{container_id}"
+    start = time.time()
+    while time.time() - start < timeout:
+        r = requests.get(
+            endpoint,
+            params={"fields": "status_code,status", "access_token": IG_ACCESS_TOKEN},
+            timeout=30,
+        )
+        dados = r.json()
+        status = dados.get("status_code")
+        if status == "FINISHED":
+            return True
+        if status == "ERROR":
+            raise Exception(f"Erro no processamento do story: {dados.get('status')}")
+        time.sleep(10)
+    raise TimeoutError(f"Timeout esperando processamento do story ({container_id}).")
+
+
+def publicar(container_id):
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media_publish"
+    r = requests.post(
+        endpoint,
+        data={"creation_id": container_id, "access_token": IG_ACCESS_TOKEN},
+        timeout=30,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+def main():
+    print
