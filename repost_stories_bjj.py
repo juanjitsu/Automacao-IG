@@ -64,7 +64,7 @@ def listar_posts_elegiveis():
         dados = r.json()
         posts.extend(dados.get("data", []))
         endpoint = dados.get("paging", {}).get("next")
-        params = None
+        params = None  # a URL "next" já vem com todos os parâmetros embutidos
 
     limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
 
@@ -84,7 +84,7 @@ def listar_posts_elegiveis():
 
         elegiveis.append(p)
 
-    elegiveis.sort(key=lambda p: p["timestamp"])
+    elegiveis.sort(key=lambda p: p["timestamp"])  # mais antigo primeiro
     return elegiveis
 
 
@@ -164,10 +164,8 @@ def main():
     except Exception as e:
         print(f"Falhou: {e}", flush=True)
 
-    print(f"Gravando cursor: {candidato['timestamp']}", flush=True)
+    # Avança o cursor de qualquer forma (sucesso ou falha) — nunca revisita.
     registrar_ultimo_tentado(candidato["timestamp"])
-    with open(TRACKING_FILE, encoding="utf-8") as f:
-        print(f"Conteúdo do arquivo após gravar: {f.read()!r}", flush=True)
 
 
 if __name__ == "__main__":
