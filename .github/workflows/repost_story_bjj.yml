@@ -36,6 +36,7 @@ jobs:
         env:
           IG_USER_ID_BJJ: ${{ secrets.IG_USER_ID_BJJ }}
           IG_ACCESS_TOKEN_BJJ: ${{ secrets.IG_ACCESS_TOKEN_BJJ }}
+          PYTHONUNBUFFERED: "1"
         run: python repost_stories_bjj.py
 
       - name: Commit tracking file
@@ -44,4 +45,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add stories_postados_bjj.txt
           git diff --staged --quiet || git commit -m "Atualiza controle de stories repostados (BJJ)"
-          git push
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin main && git push && break
+            echo "Push falhou (tentativa $i), tentando de novo..."
+            sleep 5
+          done
