@@ -1,19 +1,22 @@
 """
 Reposta, como Story, um post antigo já publicado no feed do @bjj_creative.
-Roda 5x por dia (via cron no workflow) — cada execução escolhe e reposta UM post,
-seguindo uma fila rotativa: sempre o mais antigo ainda não repostado. Quando todos
-os posts já tiverem sido repostados uma vez, a fila reinicia do começo sozinha.
+Roda 5x por dia (via cron no workflow) — cada execução tenta repostar UM post: o
+mais antigo publicado depois do último post já tentado (sucesso ou falha). O
+cursor só anda pra frente e nunca revisita um post já tentado, seja qual tiver
+sido o resultado. Quando não sobrar nenhum post novo depois do cursor, a
+execução não faz nada (sem erro, sem reiniciar do zero).
 
-Mantém o controle em stories_postados_bjj.txt (um ID de mídia por linha), que o
-workflow commita de volta no repositório a cada execução — é assim que o estado
-sobrevive entre execuções no GitHub Actions, que não tem disco persistente.
+Mantém o controle em stories_postados_bjj.txt: uma única linha com a data
+(timestamp ISO) do último post tentado. O workflow commita esse arquivo de
+volta no repositório a cada execução — é assim que o estado sobrevive entre
+execuções no GitHub Actions, que não tem disco persistente.
 
-Limitação atual: carrosséis (media_type=CAROUSEL_ALBUM) são ignorados na rotação,
-já que reenviar todos os itens de um carrossel como stories separados exigiria uma
-lógica própria. Só posts simples (imagem ou vídeo/reel) entram no ciclo.
+Limitação atual: carrosséis (media_type=CAROUSEL_ALBUM) são ignorados na
+rotação, já que reenviar todos os itens de um carrossel como stories separados
+exigiria uma lógica própria. Só posts simples (imagem ou vídeo/reel) entram.
 
-Fotos antigas (mais de DIAS_RECENCIA_FOTO dias) são excluídas da rotação — só
-vídeos/reels entram sempre, fotos só se forem recentes.
+Fotos antigas (mais de DIAS_RECENCIA_FOTO dias a partir de agora) são excluídas
+da rotação — só vídeos/reels entram sempre, fotos só se forem recentes.
 """
 
 import os
@@ -28,21 +31,21 @@ GRAPH_VERSION = "v21.0"
 DIAS_RECENCIA_FOTO = 30  # fotos só entram na rotação se publicadas nos últimos N dias
 
 
-def carregar_ja_repostados():
+def carregar_ultimo_tentado():
+    """Lê a data (timestamp ISO) do último post tentado. None se ainda não há histórico."""
     if not os.path.exists(TRACKING_FILE):
-        return set()
+        return None
     with open(TRACKING_FILE, encoding="utf-8") as f:
-        return {linha.strip() for linha in f if linha.strip()}
+        conteudo = f.read().strip()
+    if not conteudo:
+        return None
+    return datetime.datetime.fromisoformat(conteudo)
 
 
-def registrar_repostado(media_id):
-    with open(TRACKING_FILE, "a", encoding="utf-8") as f:
-        f.write(media_id + "\n")
-
-
-def reiniciar_ciclo():
-    """Todos os posts já foram repostados uma vez — limpa o histórico e recomeça."""
-    open(TRACKING_FILE, "w", encoding="utf-8").close()
+def registrar_ultimo_tentado(timestamp_iso):
+    """Sobrescreve o arquivo de controle com a data do post que acabou de ser tentado."""
+    with open(TRACKING_FILE, "w", encoding="utf-8") as f:
+        f.write(timestamp_iso + "\n")
 
 
 def listar_posts_elegiveis():
@@ -132,40 +135,36 @@ def publicar(container_id):
 
 def main():
     print("Iniciando busca de posts elegíveis...", flush=True)
-    ja_repostados = carregar_ja_repostados()
+    ultimo_tentado = carregar_ultimo_tentado()
     elegiveis = listar_posts_elegiveis()
-    print(f"{len(elegiveis)} post(s) elegível(is) encontrado(s).", flush=True)
+    print(f"{len(elegiveis)} post(s) elegível(is) encontrado(s) no total.", flush=True)
 
-    if not elegiveis:
-        print("Nenhum post elegível encontrado na conta (fora carrosséis).", flush=True)
-        return
-
-    pendentes = [p for p in elegiveis if p["id"] not in ja_repostados]
+    if ultimo_tentado is None:
+        pendentes = elegiveis
+    else:
+        pendentes = [
+            p for p in elegiveis
+            if datetime.datetime.fromisoformat(p["timestamp"]) > ultimo_tentado
+        ]
 
     if not pendentes:
-        print("Todos os posts já foram repostados nesse ciclo. Reiniciando a fila.", flush=True)
-        reiniciar_ciclo()
-        pendentes = elegiveis
-
-    for candidato in pendentes:
-        is_video = candidato["media_type"] == "VIDEO"
-        print(f"Tentando repostar no Story: {candidato['id']} "
-              f"(publicado em {candidato['timestamp']})", flush=True)
-
-        try:
-            container_id = criar_container_story(candidato["media_url"], is_video)
-            aguardar_processamento(container_id)
-            publicar(container_id)
-        except Exception as e:
-            print(f"  Falhou, pulando este post: {e}", flush=True)
-            registrar_repostado(candidato["id"])
-            continue
-
-        registrar_repostado(candidato["id"])
-        print("Repostado com sucesso.", flush=True)
+        print("Nenhum post novo depois do último tentado. Nada a fazer.", flush=True)
         return
 
-    print("Nenhum post pendente pôde ser repostado nesta execução (todos falharam).", flush=True)
+    candidato = pendentes[0]
+    is_video = candidato["media_type"] == "VIDEO"
+    print(f"Tentando repostar no Story: {candidato['id']} "
+          f"(publicado em {candidato['timestamp']})", flush=True)
+
+    try:
+        container_id = criar_container_story(candidato["media_url"], is_video)
+        aguardar_processamento(container_id)
+        publicar(container_id)
+        print("Repostado com sucesso.", flush=True)
+    except Exception as e:
+        print(f"Falhou: {e}", flush=True)
+
+    registrar_ultimo_tentado(candidato["timestamp"])
 
 
 if __name__ == "__main__":
