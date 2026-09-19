@@ -131,4 +131,42 @@ def publicar(container_id):
 
 
 def main():
-    print
+    print("Iniciando busca de posts elegíveis...", flush=True)
+    ja_repostados = carregar_ja_repostados()
+    elegiveis = listar_posts_elegiveis()
+    print(f"{len(elegiveis)} post(s) elegível(is) encontrado(s).", flush=True)
+
+    if not elegiveis:
+        print("Nenhum post elegível encontrado na conta (fora carrosséis).", flush=True)
+        return
+
+    pendentes = [p for p in elegiveis if p["id"] not in ja_repostados]
+
+    if not pendentes:
+        print("Todos os posts já foram repostados nesse ciclo. Reiniciando a fila.", flush=True)
+        reiniciar_ciclo()
+        pendentes = elegiveis
+
+    for candidato in pendentes:
+        is_video = candidato["media_type"] == "VIDEO"
+        print(f"Tentando repostar no Story: {candidato['id']} "
+              f"(publicado em {candidato['timestamp']})", flush=True)
+
+        try:
+            container_id = criar_container_story(candidato["media_url"], is_video)
+            aguardar_processamento(container_id)
+            publicar(container_id)
+        except Exception as e:
+            print(f"  Falhou, pulando este post: {e}", flush=True)
+            registrar_repostado(candidato["id"])
+            continue
+
+        registrar_repostado(candidato["id"])
+        print("Repostado com sucesso.", flush=True)
+        return
+
+    print("Nenhum post pendente pôde ser repostado nesta execução (todos falharam).", flush=True)
+
+
+if __name__ == "__main__":
+    main()
