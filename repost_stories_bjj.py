@@ -1,171 +1,52 @@
-"""
-Reposta, como Story, um post antigo já publicado no feed do @bjj_creative.
-Roda 5x por dia (via cron no workflow) — cada execução tenta repostar UM post: o
-mais antigo publicado depois do último post já tentado (sucesso ou falha). O
-cursor só anda pra frente e nunca revisita um post já tentado, seja qual tiver
-sido o resultado. Quando não sobrar nenhum post novo depois do cursor, a
-execução não faz nada (sem erro, sem reiniciar do zero).
+name: Instagram Repost Stories (BJJ)
 
-Mantém o controle em stories_postados_bjj.txt: uma única linha com a data
-(timestamp ISO) do último post tentado. O workflow commita esse arquivo de
-volta no repositório a cada execução — é assim que o estado sobrevive entre
-execuções no GitHub Actions, que não tem disco persistente.
+# Reposta 1 post antigo por execução, 5x ao dia, em horários espalhados entre
+# (e fora de) os horários dos posts do feed (post_bjj.yml: 09:00 / 15:00 / 20:00 BRT).
+# O controle de quem já foi repostado (stories_postados_bjj.txt) é commitado de
+# volta no repositório a cada execução, porque o GitHub Actions não guarda estado
+# entre execuções sozinho.
 
-Limitação atual: carrosséis (media_type=CAROUSEL_ALBUM) são ignorados na
-rotação, já que reenviar todos os itens de um carrossel como stories separados
-exigiria uma lógica própria. Só posts simples (imagem ou vídeo/reel) entram.
+on:
+  schedule:
+    - cron: "0 11 * * *"   # 08:00 BRT
+    - cron: "0 14 * * *"   # 11:00 BRT
+    - cron: "0 16 * * *"   # 13:00 BRT
+    - cron: "0 20 * * *"   # 17:00 BRT
+    - cron: "0 22 * * *"   # 19:00 BRT
+  workflow_dispatch:
 
-Fotos antigas (mais de DIAS_RECENCIA_FOTO dias a partir de agora) são excluídas
-da rotação — só vídeos/reels entram sempre, fotos só se forem recentes.
-"""
+permissions:
+  contents: write
 
-import os
-import time
-import datetime
-import requests
+jobs:
+  repost:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-IG_USER_ID = os.environ["IG_USER_ID_BJJ"]
-IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN_BJJ"]
-TRACKING_FILE = "stories_postados_bjj.txt"
-GRAPH_VERSION = "v21.0"
-DIAS_RECENCIA_FOTO = 30  # fotos só entram na rotação se publicadas nos últimos N dias
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
+      - name: Install dependencies
+        run: pip install requests
 
-def carregar_ultimo_tentado():
-    """Lê a data (timestamp ISO) do último post tentado. None se ainda não há histórico."""
-    if not os.path.exists(TRACKING_FILE):
-        return None
-    with open(TRACKING_FILE, encoding="utf-8") as f:
-        conteudo = f.read().strip()
-    if not conteudo:
-        return None
-    return datetime.datetime.fromisoformat(conteudo)
+      - name: Run story repost script
+        env:
+          IG_USER_ID_BJJ: ${{ secrets.IG_USER_ID_BJJ }}
+          IG_ACCESS_TOKEN_BJJ: ${{ secrets.IG_ACCESS_TOKEN_BJJ }}
+          PYTHONUNBUFFERED: "1"
+        run: python repost_stories_bjj.py
 
-
-def registrar_ultimo_tentado(timestamp_iso):
-    """Sobrescreve o arquivo de controle com a data do post que acabou de ser tentado."""
-    with open(TRACKING_FILE, "w", encoding="utf-8") as f:
-        f.write(timestamp_iso + "\n")
-
-
-def listar_posts_elegiveis():
-    """Busca os posts já publicados no feed (imagem ou vídeo/reel, sem carrossel),
-    do mais antigo para o mais novo."""
-    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
-    params = {
-        "fields": "id,media_type,media_product_type,media_url,timestamp",
-        "access_token": IG_ACCESS_TOKEN,
-        "limit": 100,
-    }
-    posts = []
-    while endpoint:
-        r = requests.get(endpoint, params=params, timeout=30)
-        r.raise_for_status()
-        dados = r.json()
-        posts.extend(dados.get("data", []))
-        endpoint = dados.get("paging", {}).get("next")
-        params = None  # a URL "next" já vem com todos os parâmetros embutidos
-
-    limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
-
-    elegiveis = []
-    for p in posts:
-        if p.get("media_type") not in ("IMAGE", "VIDEO"):
-            continue
-        if p.get("media_product_type") not in ("FEED", "REELS"):
-            continue
-        if not p.get("media_url"):
-            continue
-
-        if p["media_type"] == "IMAGE":
-            publicado_em = datetime.datetime.fromisoformat(p["timestamp"])
-            if publicado_em < limite_recencia:
-                continue
-
-        elegiveis.append(p)
-
-    elegiveis.sort(key=lambda p: p["timestamp"])  # mais antigo primeiro
-    return elegiveis
-
-
-def criar_container_story(media_url, is_video):
-    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
-    payload = {
-        "media_type": "STORIES",
-        "access_token": IG_ACCESS_TOKEN,
-    }
-    if is_video:
-        payload["video_url"] = media_url
-    else:
-        payload["image_url"] = media_url
-    r = requests.post(endpoint, data=payload, timeout=30)
-    r.raise_for_status()
-    return r.json()["id"]
-
-
-def aguardar_processamento(container_id, timeout=300):
-    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{container_id}"
-    start = time.time()
-    while time.time() - start < timeout:
-        r = requests.get(
-            endpoint,
-            params={"fields": "status_code,status", "access_token": IG_ACCESS_TOKEN},
-            timeout=30,
-        )
-        dados = r.json()
-        status = dados.get("status_code")
-        if status == "FINISHED":
-            return True
-        if status == "ERROR":
-            raise Exception(f"Erro no processamento do story: {dados.get('status')}")
-        time.sleep(10)
-    raise TimeoutError(f"Timeout esperando processamento do story ({container_id}).")
-
-
-def publicar(container_id):
-    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media_publish"
-    r = requests.post(
-        endpoint,
-        data={"creation_id": container_id, "access_token": IG_ACCESS_TOKEN},
-        timeout=30,
-    )
-    r.raise_for_status()
-    return r.json()
-
-
-def main():
-    print("Iniciando busca de posts elegíveis...", flush=True)
-    ultimo_tentado = carregar_ultimo_tentado()
-    elegiveis = listar_posts_elegiveis()
-    print(f"{len(elegiveis)} post(s) elegível(is) encontrado(s) no total.", flush=True)
-
-    if ultimo_tentado is None:
-        pendentes = elegiveis
-    else:
-        pendentes = [
-            p for p in elegiveis
-            if datetime.datetime.fromisoformat(p["timestamp"]) > ultimo_tentado
-        ]
-
-    if not pendentes:
-        print("Nenhum post novo depois do último tentado. Nada a fazer.", flush=True)
-        return
-
-    candidato = pendentes[0]
-    is_video = candidato["media_type"] == "VIDEO"
-    print(f"Tentando repostar no Story: {candidato['id']} "
-          f"(publicado em {candidato['timestamp']})", flush=True)
-
-    try:
-        container_id = criar_container_story(candidato["media_url"], is_video)
-        aguardar_processamento(container_id)
-        publicar(container_id)
-        print("Repostado com sucesso.", flush=True)
-    except Exception as e:
-        print(f"Falhou: {e}", flush=True)
-
-    registrar_ultimo_tentado(candidato["timestamp"])
-
-
-if __name__ == "__main__":
-    main()
+      - name: Commit tracking file
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add stories_postados_bjj.txt
+          git diff --staged --quiet || git commit -m "Atualiza controle de stories repostados (BJJ)"
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin main && git push && break
+            echo "Push falhou (tentativa $i), tentando de novo..."
+            sleep 5
+          done
