@@ -1,10 +1,11 @@
 """
-Reposta, como Story, um post antigo já publicado no feed do @bjj_creative.
-Roda 5x por dia (via cron no workflow) — cada execução tenta repostar UM post: o
-mais antigo publicado depois do último post já tentado (sucesso ou falha). O
-cursor só anda pra frente e nunca revisita um post já tentado, seja qual tiver
-sido o resultado. Quando não sobrar nenhum post novo depois do cursor, a
-execução não faz nada (sem erro, sem reiniciar do zero).
+Reposta, como Story, um post já publicado no feed do @bjj_creative.
+Roda 5x por dia (via cron no workflow) — cada execução tenta repostar UM post,
+andando do mais recente para o mais antigo: sempre o próximo post mais novo que
+ainda não foi tentado, publicado antes do último post já tentado (sucesso ou
+falha). O cursor só anda pra trás no tempo e nunca revisita um post já tentado,
+seja qual tiver sido o resultado. Quando não sobrar nenhum post mais antigo que
+o cursor, a execução não faz nada (sem erro, sem reiniciar do zero).
 
 Mantém o controle em stories_postados_bjj.txt: uma única linha com a data
 (timestamp ISO) do último post tentado. O workflow commita esse arquivo de
@@ -66,7 +67,7 @@ def buscar_com_retry(endpoint, params=None, tentativas=3, timeout=60):
 
 def listar_posts_elegiveis():
     """Busca os posts já publicados no feed (imagem ou vídeo/reel, sem carrossel),
-    do mais antigo para o mais novo."""
+    do mais novo para o mais antigo."""
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
     params = {
         "fields": "id,media_type,media_product_type,media_url,timestamp",
@@ -78,7 +79,7 @@ def listar_posts_elegiveis():
         dados = buscar_com_retry(endpoint, params=params)
         posts.extend(dados.get("data", []))
         endpoint = dados.get("paging", {}).get("next")
-        params = None  # a URL "next" já vem com todos os parâmetros embutidos
+        params = None
 
     limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
 
@@ -98,7 +99,7 @@ def listar_posts_elegiveis():
 
         elegiveis.append(p)
 
-    elegiveis.sort(key=lambda p: p["timestamp"])
+    elegiveis.sort(key=lambda p: p["timestamp"], reverse=True)  # mais novo primeiro
     return elegiveis
 
 
@@ -158,11 +159,11 @@ def main():
     else:
         pendentes = [
             p for p in elegiveis
-            if datetime.datetime.fromisoformat(p["timestamp"]) > ultimo_tentado
+            if datetime.datetime.fromisoformat(p["timestamp"]) < ultimo_tentado
         ]
 
     if not pendentes:
-        print("Nenhum post novo depois do último tentado. Nada a fazer.", flush=True)
+        print("Nenhum post mais antigo que o último tentado. Nada a fazer.", flush=True)
         return
 
     candidato = pendentes[0]
