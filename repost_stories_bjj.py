@@ -171,16 +171,28 @@ def main():
     print(f"Tentando repostar no Story: {candidato['id']} "
           f"(publicado em {candidato['timestamp']})", flush=True)
 
-    try:
-        container_id = criar_container_story(candidato["media_url"], is_video)
-        print(f"Container criado: {container_id}", flush=True)
-        aguardar_processamento(container_id)
-        publicar(container_id)
-        print("Repostado com sucesso.", flush=True)
-    except requests.exceptions.HTTPError as e:
-        print(f"Falhou (HTTP): {e.response.status_code} - {e.response.text}", flush=True)
-    except Exception as e:
-        print(f"Falhou: {e}", flush=True)
+    MAX_TENTATIVAS = 3
+    sucesso = False
+    for tentativa in range(1, MAX_TENTATIVAS + 1):
+        try:
+            container_id = criar_container_story(candidato["media_url"], is_video)
+            print(f"Container criado (tentativa {tentativa}): {container_id}", flush=True)
+            aguardar_processamento(container_id)
+            publicar(container_id)
+            print("Repostado com sucesso.", flush=True)
+            sucesso = True
+            break
+        except requests.exceptions.HTTPError as e:
+            print(f"Falhou (HTTP) na tentativa {tentativa}: {e.response.status_code} - {e.response.text}", flush=True)
+            if tentativa < MAX_TENTATIVAS:
+                time.sleep(5)
+        except Exception as e:
+            print(f"Falhou na tentativa {tentativa}: {e}", flush=True)
+            if tentativa < MAX_TENTATIVAS:
+                time.sleep(5)
+
+    if not sucesso:
+        print(f"Desistindo após {MAX_TENTATIVAS} tentativas.", flush=True)
 
     # Avança o cursor de qualquer forma (sucesso ou falha) — nunca revisita.
     registrar_ultimo_tentado(candidato["timestamp"])
