@@ -48,6 +48,22 @@ def registrar_ultimo_tentado(timestamp_iso):
         f.write(timestamp_iso + "\n")
 
 
+def buscar_com_retry(endpoint, params=None, tentativas=3, timeout=60):
+    """GET com novas tentativas em caso de instabilidade de rede/timeout da API."""
+    ultimo_erro = None
+    for tentativa in range(1, tentativas + 1):
+        try:
+            r = requests.get(endpoint, params=params, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            ultimo_erro = e
+            print(f"  Falha de rede (tentativa {tentativa}/{tentativas}): {e}", flush=True)
+            if tentativa < tentativas:
+                time.sleep(5)
+    raise ultimo_erro
+
+
 def listar_posts_elegiveis():
     """Busca os posts já publicados no feed (imagem ou vídeo/reel, sem carrossel),
     do mais antigo para o mais novo."""
@@ -59,12 +75,10 @@ def listar_posts_elegiveis():
     }
     posts = []
     while endpoint:
-        r = requests.get(endpoint, params=params, timeout=30)
-        r.raise_for_status()
-        dados = r.json()
+        dados = buscar_com_retry(endpoint, params=params)
         posts.extend(dados.get("data", []))
         endpoint = dados.get("paging", {}).get("next")
-        params = None
+        params = None  # a URL "next" já vem com todos os parâmetros embutidos
 
     limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
 
