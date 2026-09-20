@@ -112,12 +112,20 @@ def get_next_group(drive):
     - desc: arquivo .description com a legenda original, se existir
     Retorna None se a fila estiver vazia.
     """
-    results = drive.files().list(
-        q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false",
-        fields="files(id, name, mimeType)",
-        orderBy="name",
-    ).execute()
-    files = results.get("files", [])
+    files = []
+    page_token = None
+    while True:
+        results = drive.files().list(
+            q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false",
+            fields="nextPageToken, files(id, name, mimeType)",
+            orderBy="name",
+            pageSize=1000,
+            pageToken=page_token,
+        ).execute()
+        files.extend(results.get("files", []))
+        page_token = results.get("nextPageToken")
+        if not page_token:
+            break
     if not files:
         return None
 
@@ -219,7 +227,38 @@ def move_to_posted(drive, file_id):
 
 
 # ---------- LEGENDA COM IA ----------
+# Legenda fixa usada quando o post veio sem .description (sem legenda original).
+# Nesses casos a IA não tem nenhum contexto real sobre a mídia e acabava gerando
+# sempre o mesmo texto genérico — melhor um padrão curto e assumido.
+LEGENDA_PADRAO = "Ossss \U0001F44A"
+
+# O Instagram limita a 5 hashtags por post desde dez/2025 — tags além disso são
+# ignoradas e o post perde distribuicao. Sao 4 aqui + a #IG_HASHTAG somada no
+# final da funcao, fechando exatamente 5.
+HASHTAGS_PADRAO = "#jiujitsu #bjj #grappling #martialarts"
+
+
+def limitar_hashtags(texto, maximo):
+    """Mantem no maximo `maximo` hashtags no texto, preservando as primeiras."""
+    vistas = 0
+
+    def _sub(m):
+        nonlocal vistas
+        vistas += 1
+        return m.group(0) if vistas <= maximo else ""
+
+    texto = re.sub(r"#[\w]+", _sub, texto)
+    # limpa espacos/linhas que sobraram onde as hashtags foram removidas
+    texto = re.sub(r"[ \t]+", " ", texto)
+    texto = re.sub(r"\n{3,}", "\n\n", texto)
+    return texto.strip()
+
+
 def gerar_legenda(nome_arquivo, legenda_original=None):
+    # Sem legenda original: não chama a IA, usa o padrão fixo.
+    if not legenda_original:
+        return f"{LEGENDA_PADRAO}\n\n{HASHTAGS_PADRAO}\n#{IG_HASHTAG}"
+
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
     if legenda_original:
@@ -237,7 +276,7 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
         If the original caption tags or mentions anyone (any "@username"),
         keep that exact "@username" mention in the rewritten caption — do not
         remove, change, or paraphrase it.
-        Include 5 to 8 relevant hashtags at the end.
+        Include EXACTLY 4 relevant hashtags at the end — no more than 4.
         Reply with ONLY the final caption, no explanations.
         """
     else:
@@ -247,7 +286,7 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
         Use simple, everyday, human vocabulary — write like a real person
         talking casually, not like marketing copy or an ad.
         Write the caption in English, direct and motivational tone.
-        Include 5 to 8 relevant hashtags at the end.
+        Include EXACTLY 4 relevant hashtags at the end — no more than 4.
         Reply with ONLY the final caption, no explanations.
         """
 
@@ -265,6 +304,11 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
         for mencao in mencoes_originais:
             if mencao not in legenda:
                 legenda += f" {mencao}"
+
+    # Trava em codigo: mesmo pedindo 4 no prompt, o modelo as vezes devolve mais.
+    # Mantem as 4 primeiras e descarta o excedente (a #IG_HASHTAG e somada depois,
+    # fechando o limite de 5 do Instagram).
+    legenda = limitar_hashtags(legenda, 4)
 
     return f"{legenda}\n#{IG_HASHTAG}"
 
