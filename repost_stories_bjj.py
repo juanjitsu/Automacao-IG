@@ -22,24 +22,20 @@ da rotação — só vídeos/reels entram sempre, fotos só se forem recentes.
 Reaproveitar a media_url que a própria API do Instagram retorna para um post já
 publicado, como fonte de um novo Story, falha de forma consistente e genérica
 (status ERROR, ou "Media Not Found" ao publicar), independente da idade ou tipo
-do post. Por isso, a mídia é baixada e rehospedada no Google Drive (mesma pasta
-'ja_postado_bjj' já usada pelo restante da automação) antes de virar Story, e o
-arquivo temporário é apagado do Drive logo em seguida, sucesso ou falha.
+do post. Por isso, a mídia é baixada e rehospedada temporariamente via transfer.sh
+antes de virar Story (contas de serviço do Google não têm cota própria para criar
+arquivos novos no Drive, só para mover/ler arquivos já existentes — por isso não
+dá pra usar o Drive aqui). O link expira sozinho depois de um tempo; não precisa
+de limpeza manual.
 """
 
 import os
 import time
 import datetime
 import requests
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
-from google.oauth2 import service_account
 
 IG_USER_ID = os.environ["IG_USER_ID_BJJ"]
 IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN_BJJ"]
-GDRIVE_POSTED_FOLDER_ID = os.environ["GDRIVE_POSTED_FOLDER_ID_BJJ"]
-SERVICE_ACCOUNT_FILE = "service_account.json"  # gerado a partir do secret no workflow
-SCOPES = ["https://www.googleapis.com/auth/drive"]
 TRACKING_FILE = "stories_postados_bjj.txt"
 GRAPH_VERSION = "v21.0"
 DIAS_RECENCIA_FOTO = 30  # fotos só entram na rotação se publicadas nos últimos N dias
@@ -78,13 +74,6 @@ def buscar_com_retry(endpoint, params=None, tentativas=3, timeout=60):
     raise ultimo_erro
 
 
-def get_drive_service():
-    creds = service_account.Credentials.from_service_account_file(
-        SERVICE_ACCOUNT_FILE, scopes=SCOPES
-    )
-    return build("drive", "v3", credentials=creds)
-
-
 def baixar_temp(media_url, is_video):
     """Baixa a mídia do post para um arquivo local temporário."""
     extensao = "mp4" if is_video else "jpg"
@@ -97,29 +86,14 @@ def baixar_temp(media_url, is_video):
     return caminho
 
 
-def rehost_no_drive(drive, caminho_local, is_video):
-    """Sobe o arquivo pro Drive, torna público e devolve (file_id, url_publica)."""
-    mimetype = "video/mp4" if is_video else "image/jpeg"
-    media = MediaFileUpload(caminho_local, mimetype=mimetype, resumable=False)
-    arquivo = drive.files().create(
-        body={"name": os.path.basename(caminho_local), "parents": [GDRIVE_POSTED_FOLDER_ID]},
-        media_body=media,
-        fields="id",
-    ).execute()
-    file_id = arquivo["id"]
-    drive.permissions().create(
-        fileId=file_id,
-        body={"role": "reader", "type": "anyone"},
-    ).execute()
-    return file_id, f"https://drive.google.com/uc?export=download&id={file_id}"
-
-
-def deletar_do_drive(drive, file_id):
-    """Remove o arquivo temporário do Drive. Nunca deixa uma falha aqui derrubar o script."""
-    try:
-        drive.files().delete(fileId=file_id).execute()
-    except Exception as e:
-        print(f"  Aviso: não consegui apagar o arquivo temporário do Drive ({file_id}): {e}", flush=True)
+def rehost_temporario(caminho_local):
+    """Sobe o arquivo pro transfer.sh e devolve o link público direto.
+    O link expira sozinho depois de um tempo; não precisa de limpeza manual."""
+    nome = os.path.basename(caminho_local)
+    with open(caminho_local, "rb") as f:
+        r = requests.put(f"https://transfer.sh/{nome}", data=f, timeout=60)
+    r.raise_for_status()
+    return r.text.strip()
 
 
 def listar_posts_elegiveis():
@@ -229,15 +203,13 @@ def main():
           f"(publicado em {candidato['timestamp']})", flush=True)
 
     sucesso = False
-    file_id_drive = None
-    drive = None
     try:
         print("Baixando mídia do post...", flush=True)
         caminho_local = baixar_temp(candidato["media_url"], is_video)
 
-        print("Rehospedando no Google Drive...", flush=True)
-        drive = get_drive_service()
-        file_id_drive, url_publica = rehost_no_drive(drive, caminho_local, is_video)
+        print("Rehospedando temporariamente...", flush=True)
+        url_publica = rehost_temporario(caminho_local)
+        print(f"Link temporário: {url_publica}", flush=True)
         os.remove(caminho_local)
 
         MAX_TENTATIVAS = 3
@@ -263,9 +235,6 @@ def main():
             print(f"Desistindo após {MAX_TENTATIVAS} tentativas.", flush=True)
     except Exception as e:
         print(f"Falhou ao baixar/rehospedar a mídia: {e}", flush=True)
-    finally:
-        if file_id_drive and drive:
-            deletar_do_drive(drive, file_id_drive)
 
     # Avança o cursor de qualquer forma (sucesso ou falha) — nunca revisita.
     registrar_ultimo_tentado(candidato["timestamp"])
