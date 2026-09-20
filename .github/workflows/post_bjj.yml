@@ -5,10 +5,19 @@ name: Instagram Auto Post (BJJ)
 
 on:
   schedule:
-    - cron: "0 12 * * *"   # 09:00 BRT
-    - cron: "0 18 * * *"   # 15:00 BRT
-    - cron: "0 23 * * *"   # 20:00 BRT
+    - cron: "0 12 * * *"    # 09:00 BRT
+    - cron: "0 15 * * *"    # 12:00 BRT
+    - cron: "0 18 * * *"    # 15:00 BRT
+    - cron: "30 20 * * *"   # 17:30 BRT
+    - cron: "0 23 * * *"    # 20:00 BRT
   workflow_dispatch:
+
+# Garante que nunca duas execuções rodem ao mesmo tempo mexendo na mesma fila do
+# Drive (ex: clique manual coincidindo com o horário do cron). Em vez de rodar
+# junto e disputar os mesmos arquivos, a segunda espera a primeira terminar.
+concurrency:
+  group: instagram-post-bjj
+  cancel-in-progress: false
 
 jobs:
   post:
