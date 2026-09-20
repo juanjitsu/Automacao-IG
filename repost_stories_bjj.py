@@ -1,176 +1,172 @@
 """
-Reposta, como Story, um post já publicado no feed do @bjj_creative.
-Roda 5x por dia (via cron no workflow) — cada execução tenta repostar UM post,
-andando do mais recente para o mais antigo: sempre o próximo post mais novo que
-ainda não foi tentado, publicado antes do último post já tentado (sucesso ou
-falha). O cursor só anda pra trás no tempo e nunca revisita um post já tentado,
-seja qual tiver sido o resultado. Quando não sobrar nenhum post mais antigo que
-o cursor, a execução não faz nada (sem erro, sem reiniciar do zero).
+Reposta, como Story, um conteúdo já publicado no feed do @bjj_creative.
+Roda 5x por dia (via cron no workflow) — cada execução reposta UM post, andando
+do mais recente para o mais antigo. O cursor só anda pra trás no tempo e nunca
+revisita um post já tentado, seja qual tiver sido o resultado. Quando não sobrar
+nada mais antigo que o cursor, a execução não faz nada (sem erro, sem reiniciar).
 
-Mantém o controle em stories_postados_bjj.txt: uma única linha com a data
-(timestamp ISO) do último post tentado. O workflow commita esse arquivo de
-volta no repositório a cada execução — é assim que o estado sobrevive entre
-execuções no GitHub Actions, que não tem disco persistente.
+DE ONDE VEM A MÍDIA: da pasta 'ja_postado_bjj' do Google Drive, não da API do
+Instagram. O Instagram não consegue reingerir vídeo a partir da media_url que a
+própria API dele devolve (URL assinada do CDN): o container entra em ERROR
+genérico ou some antes do publish ("Media Not Found"). Rehospedar em host público
+também não serve — a service account do Drive não tem cota para criar arquivos
+novos, e os hosts anônimos (transfer.sh, litterbox, 0x0.st) bloqueiam IP de
+datacenter. Mas os arquivos originais de todo post publicado pela automação já
+estão no Drive, são do dono da conta, e a service account consegue torná-los
+públicos — que é exatamente a fonte de link que o repost imediato do
+instagram_auto_post.py usa e que funciona com vídeo sem erro nenhum.
 
-Limitação atual: carrosséis (media_type=CAROUSEL_ALBUM) são ignorados na
-rotação, já que reenviar todos os itens de um carrossel como stories separados
-exigiria uma lógica própria. Só posts simples (imagem ou vídeo/reel) entram.
+Cada post ocupa vários arquivos no Drive, agrupados pelo post_id no nome
+({NN}_{post_id}__{indice}__{uploader}.{ext}). Se for carrossel, reposta só o
+primeiro item — mesmo comportamento do repost imediato. Thumbnails ('.thumb.')
+e arquivos '.description' são ignorados.
 
-Fotos antigas (mais de DIAS_RECENCIA_FOTO dias a partir de agora) são excluídas
-da rotação — só vídeos/reels entram sempre, fotos só se forem recentes.
+A data usada para ordenar é o modifiedTime do Drive, que o move_to_posted() do
+script principal força para o instante da publicação.
 
-O Instagram NÃO consegue reingerir vídeo a partir da própria media_url que a API
-dele devolve (URL assinada do CDN): o container entra em ERROR genérico ou some
-antes do publish ("Media Not Found"). Imagem até passa; vídeo não. A prova é o
-repost imediato do instagram_auto_post.py, que publica vídeo em Story sem erro
-usando um link do Google Drive. Por isso aqui a mídia é baixada e rehospedada
-antes de virar Story.
+Mantém o controle em stories_postados_bjj.txt: uma única linha com o
+modifiedTime do último post tentado. O workflow commita esse arquivo de volta no
+repositório a cada execução — é assim que o estado sobrevive entre execuções no
+GitHub Actions, que não tem disco persistente.
 
-O Drive não serve para esse rehost: a conta de serviço não tem cota própria e só
-consegue tornar público/mover arquivos já existentes, não criar novos. Então o
-upload vai para um host temporário anônimo (litterbox, com 0x0.st de reserva).
-Os links expiram sozinhos; não precisa de limpeza manual.
+Fotos antigas (mais de DIAS_RECENCIA_FOTO dias) são excluídas da rotação — só
+vídeos/reels entram sempre, fotos só se forem recentes.
 """
 
 import os
+import re
 import time
 import datetime
 import requests
+from googleapiclient.discovery import build
+from google.oauth2 import service_account
 
 IG_USER_ID = os.environ["IG_USER_ID_BJJ"]
 IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN_BJJ"]
+GDRIVE_POSTED_FOLDER_ID = os.environ["GDRIVE_POSTED_FOLDER_ID_BJJ"]
+SERVICE_ACCOUNT_FILE = "service_account.json"  # gerado a partir do secret no workflow
+SCOPES = ["https://www.googleapis.com/auth/drive"]
 TRACKING_FILE = "stories_postados_bjj.txt"
 GRAPH_VERSION = "v21.0"
 DIAS_RECENCIA_FOTO = 30  # fotos só entram na rotação se publicadas nos últimos N dias
 
 
+# ---------- ESTADO ----------
 def carregar_ultimo_tentado():
-    """Lê a data (timestamp ISO) do último post tentado. None se ainda não há histórico."""
+    """Lê a data do último post tentado. None se ainda não há histórico."""
     if not os.path.exists(TRACKING_FILE):
         return None
     with open(TRACKING_FILE, encoding="utf-8") as f:
         conteudo = f.read().strip()
     if not conteudo:
         return None
-    return datetime.datetime.fromisoformat(conteudo)
+    return parse_data(conteudo)
 
 
-def registrar_ultimo_tentado(timestamp_iso):
+def registrar_ultimo_tentado(data_iso):
     """Sobrescreve o arquivo de controle com a data do post que acabou de ser tentado."""
     with open(TRACKING_FILE, "w", encoding="utf-8") as f:
-        f.write(timestamp_iso + "\n")
+        f.write(data_iso + "\n")
 
 
-def buscar_com_retry(endpoint, params=None, tentativas=3, timeout=60):
-    """GET com novas tentativas em caso de instabilidade de rede/timeout da API."""
-    ultimo_erro = None
-    for tentativa in range(1, tentativas + 1):
-        try:
-            r = requests.get(endpoint, params=params, timeout=timeout)
-            r.raise_for_status()
-            return r.json()
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
-            ultimo_erro = e
-            print(f"  Falha de rede (tentativa {tentativa}/{tentativas}): {e}", flush=True)
-            if tentativa < tentativas:
-                time.sleep(5)
-    raise ultimo_erro
+def parse_data(texto):
+    """Converte o timestamp do Drive (termina em Z) num datetime com timezone."""
+    return datetime.datetime.fromisoformat(texto.strip().replace("Z", "+00:00"))
 
 
-def baixar_temp(media_url, is_video):
-    """Baixa a mídia do post para um arquivo local temporário."""
-    extensao = "mp4" if is_video else "jpg"
-    caminho = f"/tmp/story_temp.{extensao}"
-    with requests.get(media_url, stream=True, timeout=60) as r:
-        r.raise_for_status()
-        with open(caminho, "wb") as f:
-            for chunk in r.iter_content(chunk_size=1024 * 1024):
-                f.write(chunk)
-    return caminho
+# ---------- GOOGLE DRIVE ----------
+def get_drive_service():
+    creds = service_account.Credentials.from_service_account_file(
+        SERVICE_ACCOUNT_FILE, scopes=SCOPES
+    )
+    return build("drive", "v3", credentials=creds)
 
 
-def _upload_litterbox(caminho_local):
-    nome = os.path.basename(caminho_local)
-    with open(caminho_local, "rb") as f:
-        r = requests.post(
-            "https://litterbox.catbox.moe/resources/internals/api.php",
-            data={"reqtype": "fileupload", "time": "1h"},
-            files={"fileToUpload": (nome, f)},
-            timeout=120,
-        )
-    r.raise_for_status()
-    return r.text.strip()
+def make_public(drive, file_id):
+    """Torna o arquivo acessível por link público e retorna a URL direta.
+    Se já estiver público, o Drive aceita a chamada sem quebrar."""
+    try:
+        drive.permissions().create(
+            fileId=file_id,
+            body={"role": "reader", "type": "anyone"},
+        ).execute()
+    except Exception as e:
+        print(f"  Aviso ao tornar público (provavelmente já era): {e}", flush=True)
+    return f"https://drive.google.com/uc?export=download&id={file_id}"
 
 
-def _upload_0x0(caminho_local):
-    nome = os.path.basename(caminho_local)
-    with open(caminho_local, "rb") as f:
-        r = requests.post(
-            "https://0x0.st",
-            files={"file": (nome, f)},
-            headers={"User-Agent": "repost-stories-bjj/1.0"},
-            timeout=120,
-        )
-    r.raise_for_status()
-    return r.text.strip()
+def indice_no_carrossel(arquivo):
+    """Índice do item dentro do carrossel, a partir do nome
+    ({NN}_{post_id}__{indice}__{uploader}.{ext}). Ordenação por texto colocaria
+    o item 10 antes do item 2."""
+    m = re.match(r"^\d+_.*?__(\d+)__", arquivo["name"])
+    if m:
+        return (0, int(m.group(1)), "")
+    return (1, 0, arquivo["name"])
 
 
-def rehost_temporario(caminho_local):
-    """Sobe o arquivo para um host temporário e devolve o link público direto.
-    Tenta mais de um host: se o primeiro estiver fora do ar, usa o seguinte."""
-    ultimo_erro = None
-    for nome_host, upload in (("litterbox", _upload_litterbox), ("0x0.st", _upload_0x0)):
-        try:
-            link = upload(caminho_local)
-            if not link.startswith("http"):
-                raise Exception(f"resposta inesperada: {link!r}")
-            print(f"  Rehospedado em {nome_host}: {link}", flush=True)
-            return link
-        except Exception as e:
-            ultimo_erro = e
-            print(f"  Falha ao subir em {nome_host}: {e}", flush=True)
-    raise Exception(f"Nenhum host de rehospedagem funcionou. Último erro: {ultimo_erro}")
+def listar_posts_postados(drive):
+    """Lista os posts já publicados que estão na pasta 'ja_postado_bjj',
+    agrupados por post_id, do mais recente para o mais antigo.
 
+    Devolve uma lista de dicts: {"post_id", "item", "modified"}, onde "item" é o
+    arquivo a repostar (o primeiro do carrossel, se for carrossel)."""
+    files = []
+    page_token = None
+    while True:
+        results = drive.files().list(
+            q=f"'{GDRIVE_POSTED_FOLDER_ID}' in parents and trashed = false",
+            fields="nextPageToken, files(id, name, mimeType, modifiedTime)",
+            orderBy="modifiedTime desc",
+            pageSize=1000,
+            pageToken=page_token,
+        ).execute()
+        files.extend(results.get("files", []))
+        page_token = results.get("nextPageToken")
+        if not page_token:
+            break
 
-def listar_posts_elegiveis():
-    """Busca os posts já publicados no feed (imagem ou vídeo/reel, sem carrossel),
-    do mais novo para o mais antigo."""
-    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
-    params = {
-        "fields": "id,media_type,media_product_type,media_url,timestamp",
-        "access_token": IG_ACCESS_TOKEN,
-        "limit": 100,
-    }
+    limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
+        days=DIAS_RECENCIA_FOTO
+    )
+
+    grupos = {}
+    for f in files:
+        nome = f["name"]
+        if nome.endswith(".description"):
+            continue
+        if ".thumb." in nome:
+            continue
+
+        mime = f.get("mimeType", "")
+        if not (mime.startswith("video/") or mime.startswith("image/")):
+            continue
+
+        m = re.match(r"^\d+_(.*?)__", nome)
+        if not m:
+            continue  # ignora arquivos fora do padrão de nomeação
+        post_id = m.group(1)
+
+        # Fotos só entram na rotação se forem recentes — vídeos entram sempre.
+        if mime.startswith("image/") and parse_data(f["modifiedTime"]) < limite_recencia:
+            continue
+
+        grupos.setdefault(post_id, []).append(f)
+
     posts = []
-    while endpoint:
-        dados = buscar_com_retry(endpoint, params=params)
-        posts.extend(dados.get("data", []))
-        endpoint = dados.get("paging", {}).get("next")
-        params = None  # a URL "next" já vem com todos os parâmetros embutidos
+    for post_id, arquivos in grupos.items():
+        arquivos.sort(key=indice_no_carrossel)
+        posts.append({
+            "post_id": post_id,
+            "item": arquivos[0],                       # primeiro item do carrossel
+            "modified": arquivos[0]["modifiedTime"],
+        })
 
-    limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
-
-    elegiveis = []
-    for p in posts:
-        if p.get("media_type") not in ("IMAGE", "VIDEO"):
-            continue
-        if p.get("media_product_type") not in ("FEED", "REELS"):
-            continue
-        if not p.get("media_url"):
-            continue
-
-        if p["media_type"] == "IMAGE":
-            # Fotos só entram na rotação se forem recentes — vídeos entram sempre.
-            publicado_em = datetime.datetime.fromisoformat(p["timestamp"])
-            if publicado_em < limite_recencia:
-                continue
-
-        elegiveis.append(p)
-
-    elegiveis.sort(key=lambda p: p["timestamp"], reverse=True)  # mais novo primeiro
-    return elegiveis
+    posts.sort(key=lambda p: parse_data(p["modified"]), reverse=True)  # mais novo primeiro
+    return posts
 
 
+# ---------- INSTAGRAM ----------
 def criar_container_story(media_url, is_video):
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
     payload = {
@@ -181,19 +177,19 @@ def criar_container_story(media_url, is_video):
         payload["video_url"] = media_url
     else:
         payload["image_url"] = media_url
-    r = requests.post(endpoint, data=payload, timeout=30)
+    r = requests.post(endpoint, data=payload, timeout=60)
     r.raise_for_status()
     return r.json()["id"]
 
 
-def aguardar_processamento(container_id, timeout=300):
+def aguardar_processamento(container_id, timeout=600):
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{container_id}"
     start = time.time()
     while time.time() - start < timeout:
         r = requests.get(
             endpoint,
             params={"fields": "status_code,status", "access_token": IG_ACCESS_TOKEN},
-            timeout=30,
+            timeout=60,
         )
         dados = r.json()
         status = dados.get("status_code")
@@ -210,74 +206,70 @@ def publicar(container_id):
     r = requests.post(
         endpoint,
         data={"creation_id": container_id, "access_token": IG_ACCESS_TOKEN},
-        timeout=30,
+        timeout=60,
     )
     r.raise_for_status()
     return r.json()
 
 
+# ---------- PRINCIPAL ----------
 def main():
-    print("Iniciando busca de posts elegíveis...", flush=True)
-    ultimo_tentado = carregar_ultimo_tentado()
-    elegiveis = listar_posts_elegiveis()
-    print(f"{len(elegiveis)} post(s) elegível(is) encontrado(s) no total.", flush=True)
+    print("Listando posts já publicados no Drive...", flush=True)
+    drive = get_drive_service()
+    posts = listar_posts_postados(drive)
+    print(f"{len(posts)} post(s) disponível(is) para repost.", flush=True)
 
+    if not posts:
+        print("Pasta 'ja_postado_bjj' vazia ou sem arquivos no padrão esperado.", flush=True)
+        return
+
+    ultimo_tentado = carregar_ultimo_tentado()
     if ultimo_tentado is None:
-        pendentes = elegiveis
+        pendentes = posts
     else:
-        pendentes = [
-            p for p in elegiveis
-            if datetime.datetime.fromisoformat(p["timestamp"]) < ultimo_tentado
-        ]
+        pendentes = [p for p in posts if parse_data(p["modified"]) < ultimo_tentado]
 
     if not pendentes:
         print("Nenhum post mais antigo que o último tentado. Nada a fazer.", flush=True)
         return
 
     candidato = pendentes[0]
-    is_video = candidato["media_type"] == "VIDEO"
-    print(f"Tentando repostar no Story: {candidato['id']} "
-          f"(publicado em {candidato['timestamp']})", flush=True)
+    item = candidato["item"]
+    is_video = item["mimeType"].startswith("video/")
+    print(f"Repostando no Story: {item['name']} (publicado em {candidato['modified']})", flush=True)
 
+    url_publica = make_public(drive, item["id"])
+    print(f"Link: {url_publica}", flush=True)
+
+    # Erro "Media Not Found" (subcódigo 2207006) é tratado pela Meta como
+    # transitório — a solução recomendada é gerar um novo container e tentar de
+    # novo, então fazemos isso até MAX_TENTATIVAS vezes antes de desistir.
+    MAX_TENTATIVAS = 3
     sucesso = False
-    try:
-        print("Baixando mídia do post...", flush=True)
-        caminho_local = baixar_temp(candidato["media_url"], is_video)
+    for tentativa in range(1, MAX_TENTATIVAS + 1):
+        try:
+            container_id = criar_container_story(url_publica, is_video)
+            print(f"Container criado (tentativa {tentativa}): {container_id}", flush=True)
+            aguardar_processamento(container_id)
+            publicar(container_id)
+            print("Repostado com sucesso.", flush=True)
+            sucesso = True
+            break
+        except requests.exceptions.HTTPError as e:
+            print(f"Falhou (HTTP) na tentativa {tentativa}: "
+                  f"{e.response.status_code} - {e.response.text}", flush=True)
+            if tentativa < MAX_TENTATIVAS:
+                time.sleep(5)
+        except Exception as e:
+            print(f"Falhou na tentativa {tentativa}: {e}", flush=True)
+            if tentativa < MAX_TENTATIVAS:
+                time.sleep(5)
 
-        print("Rehospedando temporariamente...", flush=True)
-        url_publica = rehost_temporario(caminho_local)
-        os.remove(caminho_local)
-
-        # Erro "Media Not Found" (subcódigo 2207006) é tratado pela Meta como
-        # transitório — a solução recomendada é gerar um novo container e tentar
-        # de novo, então fazemos isso automaticamente até MAX_TENTATIVAS vezes
-        # antes de desistir e marcar esse post como falho.
-        MAX_TENTATIVAS = 3
-        for tentativa in range(1, MAX_TENTATIVAS + 1):
-            try:
-                container_id = criar_container_story(url_publica, is_video)
-                print(f"Container criado (tentativa {tentativa}): {container_id}", flush=True)
-                aguardar_processamento(container_id)
-                publicar(container_id)
-                print("Repostado com sucesso.", flush=True)
-                sucesso = True
-                break
-            except requests.exceptions.HTTPError as e:
-                print(f"Falhou (HTTP) na tentativa {tentativa}: {e.response.status_code} - {e.response.text}", flush=True)
-                if tentativa < MAX_TENTATIVAS:
-                    time.sleep(5)
-            except Exception as e:
-                print(f"Falhou na tentativa {tentativa}: {e}", flush=True)
-                if tentativa < MAX_TENTATIVAS:
-                    time.sleep(5)
-
-        if not sucesso:
-            print(f"Desistindo após {MAX_TENTATIVAS} tentativas.", flush=True)
-    except Exception as e:
-        print(f"Falhou ao baixar/rehospedar a mídia: {e}", flush=True)
+    if not sucesso:
+        print(f"Desistindo após {MAX_TENTATIVAS} tentativas.", flush=True)
 
     # Avança o cursor de qualquer forma (sucesso ou falha) — nunca revisita.
-    registrar_ultimo_tentado(candidato["timestamp"])
+    registrar_ultimo_tentado(candidato["modified"])
 
 
 if __name__ == "__main__":
