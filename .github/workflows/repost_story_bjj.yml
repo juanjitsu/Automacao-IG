@@ -1,7 +1,8 @@
 name: Instagram Repost Stories (BJJ)
 
-# Reposta 1 post antigo por execução, 5x ao dia, em horários espalhados entre
-# (e fora de) os horários dos posts do feed (post_bjj.yml: 09:00 / 15:00 / 20:00 BRT).
+# Reposta 1 post antigo por execução, 8x ao dia, em horários espalhados entre
+# (e fora de) os horários dos posts do feed
+# (post_bjj.yml: 09:00 / 12:00 / 15:00 / 17:30 / 20:00 BRT).
 # O controle de quem já foi repostado (stories_postados_bjj.txt) é commitado de
 # volta no repositório a cada execução, porque o GitHub Actions não guarda estado
 # entre execuções sozinho.
@@ -9,10 +10,13 @@ name: Instagram Repost Stories (BJJ)
 on:
   schedule:
     - cron: "0 11 * * *"   # 08:00 BRT
+    - cron: "0 13 * * *"   # 10:00 BRT
     - cron: "0 14 * * *"   # 11:00 BRT
     - cron: "0 16 * * *"   # 13:00 BRT
+    - cron: "0 18 * * *"   # 15:00 BRT
     - cron: "0 20 * * *"   # 17:00 BRT
     - cron: "0 22 * * *"   # 19:00 BRT
+    - cron: "0 0 * * *"    # 21:00 BRT
   workflow_dispatch:
 
 permissions:
