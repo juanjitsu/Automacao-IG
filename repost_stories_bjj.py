@@ -19,14 +19,17 @@ exigiria uma lógica própria. Só posts simples (imagem ou vídeo/reel) entram.
 Fotos antigas (mais de DIAS_RECENCIA_FOTO dias a partir de agora) são excluídas
 da rotação — só vídeos/reels entram sempre, fotos só se forem recentes.
 
-Reaproveitar a media_url que a própria API do Instagram retorna para um post já
-publicado, como fonte de um novo Story, falha de forma consistente e genérica
-(status ERROR, ou "Media Not Found" ao publicar), independente da idade ou tipo
-do post. Por isso, a mídia é baixada e rehospedada temporariamente via transfer.sh
-antes de virar Story (contas de serviço do Google não têm cota própria para criar
-arquivos novos no Drive, só para mover/ler arquivos já existentes — por isso não
-dá pra usar o Drive aqui). O link expira sozinho depois de um tempo; não precisa
-de limpeza manual.
+O Instagram NÃO consegue reingerir vídeo a partir da própria media_url que a API
+dele devolve (URL assinada do CDN): o container entra em ERROR genérico ou some
+antes do publish ("Media Not Found"). Imagem até passa; vídeo não. A prova é o
+repost imediato do instagram_auto_post.py, que publica vídeo em Story sem erro
+usando um link do Google Drive. Por isso aqui a mídia é baixada e rehospedada
+antes de virar Story.
+
+O Drive não serve para esse rehost: a conta de serviço não tem cota própria e só
+consegue tornar público/mover arquivos já existentes, não criar novos. Então o
+upload vai para um host temporário anônimo (litterbox, com 0x0.st de reserva).
+Os links expiram sozinhos; não precisa de limpeza manual.
 """
 
 import os
@@ -86,14 +89,47 @@ def baixar_temp(media_url, is_video):
     return caminho
 
 
-def rehost_temporario(caminho_local):
-    """Sobe o arquivo pro transfer.sh e devolve o link público direto.
-    O link expira sozinho depois de um tempo; não precisa de limpeza manual."""
+def _upload_litterbox(caminho_local):
     nome = os.path.basename(caminho_local)
     with open(caminho_local, "rb") as f:
-        r = requests.put(f"https://transfer.sh/{nome}", data=f, timeout=60)
+        r = requests.post(
+            "https://litterbox.catbox.moe/resources/internals/api.php",
+            data={"reqtype": "fileupload", "time": "1h"},
+            files={"fileToUpload": (nome, f)},
+            timeout=120,
+        )
     r.raise_for_status()
     return r.text.strip()
+
+
+def _upload_0x0(caminho_local):
+    nome = os.path.basename(caminho_local)
+    with open(caminho_local, "rb") as f:
+        r = requests.post(
+            "https://0x0.st",
+            files={"file": (nome, f)},
+            headers={"User-Agent": "repost-stories-bjj/1.0"},
+            timeout=120,
+        )
+    r.raise_for_status()
+    return r.text.strip()
+
+
+def rehost_temporario(caminho_local):
+    """Sobe o arquivo para um host temporário e devolve o link público direto.
+    Tenta mais de um host: se o primeiro estiver fora do ar, usa o seguinte."""
+    ultimo_erro = None
+    for nome_host, upload in (("litterbox", _upload_litterbox), ("0x0.st", _upload_0x0)):
+        try:
+            link = upload(caminho_local)
+            if not link.startswith("http"):
+                raise Exception(f"resposta inesperada: {link!r}")
+            print(f"  Rehospedado em {nome_host}: {link}", flush=True)
+            return link
+        except Exception as e:
+            ultimo_erro = e
+            print(f"  Falha ao subir em {nome_host}: {e}", flush=True)
+    raise Exception(f"Nenhum host de rehospedagem funcionou. Último erro: {ultimo_erro}")
 
 
 def listar_posts_elegiveis():
@@ -110,7 +146,7 @@ def listar_posts_elegiveis():
         dados = buscar_com_retry(endpoint, params=params)
         posts.extend(dados.get("data", []))
         endpoint = dados.get("paging", {}).get("next")
-        params = None
+        params = None  # a URL "next" já vem com todos os parâmetros embutidos
 
     limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
 
@@ -124,6 +160,7 @@ def listar_posts_elegiveis():
             continue
 
         if p["media_type"] == "IMAGE":
+            # Fotos só entram na rotação se forem recentes — vídeos entram sempre.
             publicado_em = datetime.datetime.fromisoformat(p["timestamp"])
             if publicado_em < limite_recencia:
                 continue
@@ -209,9 +246,12 @@ def main():
 
         print("Rehospedando temporariamente...", flush=True)
         url_publica = rehost_temporario(caminho_local)
-        print(f"Link temporário: {url_publica}", flush=True)
         os.remove(caminho_local)
 
+        # Erro "Media Not Found" (subcódigo 2207006) é tratado pela Meta como
+        # transitório — a solução recomendada é gerar um novo container e tentar
+        # de novo, então fazemos isso automaticamente até MAX_TENTATIVAS vezes
+        # antes de desistir e marcar esse post como falho.
         MAX_TENTATIVAS = 3
         for tentativa in range(1, MAX_TENTATIVAS + 1):
             try:
