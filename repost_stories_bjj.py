@@ -64,7 +64,7 @@ def listar_posts_elegiveis():
         dados = r.json()
         posts.extend(dados.get("data", []))
         endpoint = dados.get("paging", {}).get("next")
-        params = None  # a URL "next" já vem com todos os parâmetros embutidos
+        params = None
 
     limite_recencia = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=DIAS_RECENCIA_FOTO)
 
@@ -84,7 +84,7 @@ def listar_posts_elegiveis():
 
         elegiveis.append(p)
 
-    elegiveis.sort(key=lambda p: p["timestamp"])  # mais antigo primeiro
+    elegiveis.sort(key=lambda p: p["timestamp"])
     return elegiveis
 
 
@@ -117,7 +117,7 @@ def aguardar_processamento(container_id, timeout=300):
         if status == "FINISHED":
             return True
         if status == "ERROR":
-            raise Exception(f"Erro no processamento do story: {dados.get('status')}")
+            raise Exception(f"Erro no processamento do story: {dados!r}")
         time.sleep(10)
     raise TimeoutError(f"Timeout esperando processamento do story ({container_id}).")
 
@@ -158,9 +158,12 @@ def main():
 
     try:
         container_id = criar_container_story(candidato["media_url"], is_video)
+        print(f"Container criado: {container_id}", flush=True)
         aguardar_processamento(container_id)
         publicar(container_id)
         print("Repostado com sucesso.", flush=True)
+    except requests.exceptions.HTTPError as e:
+        print(f"Falhou (HTTP): {e.response.status_code} - {e.response.text}", flush=True)
     except Exception as e:
         print(f"Falhou: {e}", flush=True)
 
