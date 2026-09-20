@@ -30,12 +30,16 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install requests
+        run: pip install requests google-api-python-client google-auth
+
+      - name: Write service account key
+        run: echo '${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}' > service_account.json
 
       - name: Run story repost script
         env:
           IG_USER_ID_BJJ: ${{ secrets.IG_USER_ID_BJJ }}
           IG_ACCESS_TOKEN_BJJ: ${{ secrets.IG_ACCESS_TOKEN_BJJ }}
+          GDRIVE_POSTED_FOLDER_ID_BJJ: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
           PYTHONUNBUFFERED: "1"
         run: python repost_stories_bjj.py
 
