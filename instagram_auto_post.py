@@ -137,6 +137,17 @@ def get_next_group(drive):
         prefixo = m.group(1)
         grupos.setdefault(prefixo, []).append(f)
 
+    # Descarta do sorteio grupos sem nenhuma mídia (ex: só .description). Antes,
+    # sortear um desses fazia a execução terminar com "Fila vazia" à toa.
+    def tem_midia(arquivos):
+        return any(
+            not a["name"].endswith(".description")
+            and ".thumb." not in a["name"]
+            and a["mimeType"].startswith(("image/", "video/"))
+            for a in arquivos
+        )
+    grupos = {p: arqs for p, arqs in grupos.items() if tem_midia(arqs)}
+
     if not grupos:
         return None
 
@@ -444,7 +455,12 @@ def main():
         print("Fila vazia. Nada para postar.")
         return
 
-    conteudo = grupo["conteudo"]
+    # O Instagram aceita no máximo 10 itens por carrossel. Publica os 10 primeiros;
+    # o grupo inteiro é movido para 'ja_postado' no final do mesmo jeito.
+    todos_itens = grupo["conteudo"]
+    conteudo = todos_itens[:10]
+    if len(todos_itens) > 10:
+        print(f"  Carrossel com {len(todos_itens)} itens: publicando os 10 primeiros (limite do Instagram).")
     is_carrossel = len(conteudo) > 1
 
     print(f"Processando grupo {grupo['prefixo']}: {len(conteudo)} item(ns) de conteúdo "
@@ -487,7 +503,7 @@ def main():
     if REPOST_TO_STORY_ON_PUBLISH:
         repostar_no_story(primeiro_url, primeiro_is_video, descricao=conteudo[0]["name"])
 
-    for item in conteudo + grupo["thumbs"]:
+    for item in todos_itens + grupo["thumbs"]:
         move_to_posted(drive, item["id"])
     if grupo["desc"]:
         move_to_posted(drive, grupo["desc"]["id"])
