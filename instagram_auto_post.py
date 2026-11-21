@@ -324,6 +324,23 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
     return f"{legenda}\n#{IG_HASHTAG}"
 
 
+# ---------- INSTAGRAM: CHAMADA COMUM ----------
+def chamar_graph(endpoint, payload, descricao=""):
+    """POST na Graph API mostrando a mensagem de erro do Instagram quando falha.
+    Sem isto, o raise_for_status() estourava so com '400 Bad Request' e o motivo
+    real (token, URL da midia inacessivel, formato recusado) ficava escondido."""
+    r = requests.post(endpoint, data=payload, timeout=60)
+    if r.status_code != 200:
+        print(f"  ERRO do Instagram em {descricao or endpoint}:")
+        print(f"  HTTP {r.status_code} -> {r.text}")
+        # mostra tambem a URL da midia enviada, sem o token
+        for campo in ("image_url", "video_url"):
+            if campo in payload:
+                print(f"  {campo} enviada: {payload[campo]}")
+    r.raise_for_status()
+    return r.json()["id"]
+
+
 # ---------- INSTAGRAM: POST SIMPLES ----------
 def criar_container_simples(media_url, caption, is_video):
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
@@ -337,9 +354,7 @@ def criar_container_simples(media_url, caption, is_video):
     else:
         payload["image_url"] = media_url
 
-    r = requests.post(endpoint, data=payload)
-    r.raise_for_status()
-    return r.json()["id"]
+    return chamar_graph(endpoint, payload, "post simples")
 
 
 # ---------- INSTAGRAM: CARROSSEL ----------
@@ -357,9 +372,7 @@ def criar_child_container(media_url, is_video):
     else:
         payload["image_url"] = media_url
 
-    r = requests.post(endpoint, data=payload)
-    r.raise_for_status()
-    return r.json()["id"]
+    return chamar_graph(endpoint, payload, "item de carrossel")
 
 
 def criar_container_carrossel(children_ids, caption):
@@ -370,9 +383,7 @@ def criar_container_carrossel(children_ids, caption):
         "caption": caption,
         "access_token": IG_ACCESS_TOKEN,
     }
-    r = requests.post(endpoint, data=payload)
-    r.raise_for_status()
-    return r.json()["id"]
+    return chamar_graph(endpoint, payload, "container pai do carrossel")
 
 
 # ---------- INSTAGRAM: STORY ----------
@@ -388,9 +399,7 @@ def criar_container_story(media_url, is_video):
     else:
         payload["image_url"] = media_url
 
-    r = requests.post(endpoint, data=payload)
-    r.raise_for_status()
-    return r.json()["id"]
+    return chamar_graph(endpoint, payload, "story")
 
 
 def repostar_no_story(media_url, is_video, descricao=""):
