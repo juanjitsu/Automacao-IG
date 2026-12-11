@@ -31,7 +31,8 @@ SERVICE_ACCOUNT_FILE = "service_account.json"            # gerado a partir do se
 
 # Permite reaproveitar este mesmo script para outras contas/nichos sem duplicar código.
 # Se não forem definidos, mantém o comportamento original (conta de trading).
-IG_HASHTAG = os.environ.get("IG_HASHTAG", "turtlesouplab")
+# A hashtag fixa da conta foi removida em dez/2026: as 5 hashtags agora sao
+# todas dinamicas, escolhidas por post a partir do que aparece no video.
 CAPTION_TOPIC = os.environ.get(
     "CAPTION_TOPIC",
     "a day trading post (futures, ICT methodology). Mention the setup if "
@@ -169,10 +170,14 @@ def get_next_group(drive):
     prefixo_escolhido = random.choice(candidatos)
     arquivos_grupo = grupos[prefixo_escolhido]
 
-    conteudo, thumbs, desc = [], [], None
+    conteudo, thumbs, desc, pronta = [], [], None, None
     for f in arquivos_grupo:
         nome = f["name"]
-        if nome.endswith(".description"):
+        if nome.endswith(".legenda"):
+            # Legenda ja escrita pelo gerar_legendas_bjj.py, que olhou os
+            # quadros do video. Tem prioridade sobre tudo.
+            pronta = f
+        elif nome.endswith(".description"):
             desc = f
         elif ".thumb." in nome:
             thumbs.append(f)
@@ -210,6 +215,7 @@ def get_next_group(drive):
         "conteudo": conteudo,
         "thumbs": thumbs,
         "desc": desc,
+        "pronta": pronta,
     }
 
 
@@ -220,6 +226,41 @@ def make_public(drive, file_id):
         body={"role": "reader", "type": "anyone"},
     ).execute()
     return f"https://drive.google.com/uc?export=download&id={file_id}"
+
+
+def anotar_media_id(drive, file_id, media_id):
+    """Grava o id da media publicada no arquivo do Drive, pro coletor de
+    insights cruzar desempenho com perfil de origem depois. Falhar aqui nao
+    pode derrubar o post: o conteudo ja esta no ar."""
+    agora = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    try:
+        drive.files().update(
+            fileId=file_id,
+            body={"appProperties": {"ig_media_id": str(media_id),
+                                    "ig_postado_em": agora}},
+            fields="id, appProperties",
+        ).execute()
+    except Exception as e:
+        print(f"AVISO: não consegui anotar o id da publicação no Drive ({e}). "
+              "O post está no ar; só as métricas dele é que vão faltar.")
+
+
+def achar_capa(thumbs, nome_video):
+    """Thumbnail que corresponde a este video.
+
+    A thumb do download tem o mesmo nome base do video com '.thumb.' no meio:
+    10_ABC__1__perfil.mp4  ->  10_ABC__1__perfil.thumb.jpg
+    Tambem aceita a nomeacao antiga, em que a thumb tinha o nome base identico.
+    """
+    base = os.path.splitext(nome_video)[0]
+    for t in thumbs:
+        nome = t["name"]
+        if nome.startswith(base + ".thumb."):
+            return t
+    for t in thumbs:
+        if os.path.splitext(t["name"])[0] == base:
+            return t
+    return None
 
 
 def move_to_posted(drive, file_id):
@@ -244,9 +285,11 @@ def move_to_posted(drive, file_id):
 LEGENDA_PADRAO = "Ossss \U0001F44A"
 
 # O Instagram limita a 5 hashtags por post desde dez/2025 — tags além disso são
-# ignoradas e o post perde distribuicao. Sao 4 aqui + a #IG_HASHTAG somada no
-# final da funcao, fechando exatamente 5.
-HASHTAGS_PADRAO = "#jiujitsu #bjj #grappling #martialarts"
+# ignoradas e o post perde distribuicao. As hashtags agora sao DINAMICAS: vem do
+# .legenda (geradas a partir do video) ou da IA. Estas aqui sao so o ultimo
+# recurso, pra post sem .legenda e sem .description.
+HASHTAGS_PADRAO = "#jiujitsu #bjj #grappling #martialarts #oss"
+MAX_HASHTAGS = 5
 
 
 def limitar_hashtags(texto, maximo):
@@ -268,7 +311,7 @@ def limitar_hashtags(texto, maximo):
 def gerar_legenda(nome_arquivo, legenda_original=None):
     # Sem legenda original: não chama a IA, usa o padrão fixo.
     if not legenda_original:
-        return f"{LEGENDA_PADRAO}\n\n{HASHTAGS_PADRAO}\n#{IG_HASHTAG}"
+        return f"{LEGENDA_PADRAO}\n\n{HASHTAGS_PADRAO}"
 
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
@@ -287,7 +330,9 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
         If the original caption tags or mentions anyone (any "@username"),
         keep that exact "@username" mention in the rewritten caption — do not
         remove, change, or paraphrase it.
-        Include EXACTLY 4 relevant hashtags at the end — no more than 4.
+        End with EXACTLY 5 hashtags that are specific to THIS post — no more
+        than 5. Do not reuse the same set of hashtags every time: pick them
+        from what the post is actually about.
         Reply with ONLY the final caption, no explanations.
         """
     else:
@@ -316,12 +361,11 @@ def gerar_legenda(nome_arquivo, legenda_original=None):
             if mencao not in legenda:
                 legenda += f" {mencao}"
 
-    # Trava em codigo: mesmo pedindo 4 no prompt, o modelo as vezes devolve mais.
-    # Mantem as 4 primeiras e descarta o excedente (a #IG_HASHTAG e somada depois,
-    # fechando o limite de 5 do Instagram).
-    legenda = limitar_hashtags(legenda, 4)
+    # Trava em codigo: mesmo pedindo o limite no prompt, o modelo as vezes
+    # devolve mais. Mantem as primeiras e descarta o excedente.
+    legenda = limitar_hashtags(legenda, MAX_HASHTAGS)
 
-    return f"{legenda}\n#{IG_HASHTAG}"
+    return legenda
 
 
 # ---------- INSTAGRAM: CHAMADA COMUM ----------
@@ -342,7 +386,7 @@ def chamar_graph(endpoint, payload, descricao=""):
 
 
 # ---------- INSTAGRAM: POST SIMPLES ----------
-def criar_container_simples(media_url, caption, is_video):
+def criar_container_simples(media_url, caption, is_video, cover_url=None):
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
     payload = {
         "caption": caption,
@@ -351,6 +395,12 @@ def criar_container_simples(media_url, caption, is_video):
     if is_video:
         payload["media_type"] = "REELS"
         payload["video_url"] = media_url
+        if cover_url:
+            # Sem isto o Instagram usa o PRIMEIRO quadro do video como capa, que
+            # costuma ser fade, placar ou plateia. A .thumb.jpg que veio junto no
+            # download e a capa que o proprio criador escolheu — ou seja, um
+            # quadro ja escolhido por gente, nao pelo acaso.
+            payload["cover_url"] = cover_url
     else:
         payload["image_url"] = media_url
 
@@ -456,7 +506,85 @@ def publicar(container_id):
 
 
 # ---------- FLUXO PRINCIPAL ----------
+# ---------- RITMO DE POSTAGEM ----------
+# O cron do GitHub Actions e "melhor esforco": execucoes agendadas sao puladas
+# em silencio quando a infra esta carregada, e horario redondo (:00, :30) e o
+# pior de todos. Com 10 crons fixos sairam de 3 a 5 posts por dia, com buracos
+# de 18 horas. Por isso o workflow agora roda DE HORA EM HORA e quem decide se
+# posta e este bloco: se uma execucao foi pulada, a proxima compensa.
+META_POSTS_DIA = int(os.environ.get("META_POSTS_DIA", "10"))
+HORA_INICIO = int(os.environ.get("HORA_INICIO_UTC", "10"))   # 02:00 Los Angeles
+HORA_FIM = int(os.environ.get("HORA_FIM_UTC", "2"))          # 18:00 Los Angeles
+INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "70"))   # minutos entre posts
+
+
+def horas_da_janela():
+    """Horas UTC em que e permitido postar. A janela pode cruzar a meia-noite."""
+    if HORA_INICIO <= HORA_FIM:
+        return list(range(HORA_INICIO, HORA_FIM + 1))
+    return list(range(HORA_INICIO, 24)) + list(range(0, HORA_FIM + 1))
+
+
+def posts_recentes():
+    """Horarios dos ultimos posts, do mais novo pro mais antigo.
+
+    Vem da API do Instagram, nao do Drive: e a unica fonte que sobrevive a
+    pasta 'ja_postados' ser esvaziada, e nao depende de relogio de arquivo.
+    """
+    url = (f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
+           f"?fields=timestamp&limit=25&access_token={IG_ACCESS_TOKEN}")
+    r = requests.get(url, timeout=30)
+    r.raise_for_status()
+    saida = []
+    for item in r.json().get("data", []):
+        t = item.get("timestamp")
+        if t:
+            try:
+                saida.append(datetime.datetime.fromisoformat(t))
+            except ValueError:
+                pass
+    return sorted(saida, reverse=True)
+
+
+def deve_postar():
+    """(bool, motivo). Em caso de duvida, posta: ficar parado e o pior erro."""
+    agora = datetime.datetime.now(datetime.timezone.utc)
+
+    janela = horas_da_janela()
+    if agora.hour not in janela:
+        return False, (f"fora da janela de postagem ({HORA_INICIO}h-{HORA_FIM}h UTC); "
+                       f"agora sao {agora.hour}h UTC")
+
+    try:
+        recentes = posts_recentes()
+    except Exception as e:
+        print(f"AVISO: não consegui consultar os posts recentes ({e}). "
+              "Seguindo com a postagem para não ficar parado.")
+        return True, "sem dados do histórico"
+
+    if recentes:
+        desde = (agora - recentes[0]).total_seconds() / 60
+        if desde < INTERVALO_MIN:
+            return False, (f"o último post saiu há {desde:.0f} min; "
+                           f"o intervalo mínimo é {INTERVALO_MIN} min")
+
+    inicio_do_dia = agora - datetime.timedelta(hours=24)
+    hoje = [t for t in recentes if t >= inicio_do_dia]
+    if len(hoje) >= META_POSTS_DIA:
+        return False, (f"já saíram {len(hoje)} posts nas últimas 24h "
+                       f"(meta: {META_POSTS_DIA})")
+
+    return True, (f"{len(hoje)} post(s) nas últimas 24h de uma meta de "
+                  f"{META_POSTS_DIA}")
+
+
 def main():
+    pode, motivo = deve_postar()
+    print(f"Ritmo: {motivo}")
+    if not pode:
+        print("Nada a fazer nesta execução.")
+        return
+
     drive = get_drive_service()
     grupo = get_next_group(drive)
 
@@ -475,12 +603,25 @@ def main():
     print(f"Processando grupo {grupo['prefixo']}: {len(conteudo)} item(ns) de conteúdo "
           f"({'CARROSSEL' if is_carrossel else 'post simples'})")
 
-    legenda_original = None
-    if grupo["desc"]:
-        bruto = drive.files().get_media(fileId=grupo["desc"]["id"]).execute()
-        legenda_original = bruto.decode("utf-8", errors="ignore")
+    legenda = None
+    if grupo.get("pronta"):
+        # Legenda escrita a partir dos quadros do video. Ja vem com assinatura e
+        # hashtags, entao nao passa pela IA de novo — so pela trava de hashtags.
+        try:
+            bruto = drive.files().get_media(fileId=grupo["pronta"]["id"]).execute()
+            texto = bruto.decode("utf-8", errors="ignore").strip()
+            if texto:
+                legenda = limitar_hashtags(texto, MAX_HASHTAGS)
+                print("Legenda: arquivo .legenda (gerada a partir do vídeo)")
+        except Exception as e:
+            print(f"AVISO: não consegui ler o .legenda ({e}); usando o caminho normal.")
 
-    legenda = gerar_legenda(conteudo[0]["name"], legenda_original)
+    if legenda is None:
+        legenda_original = None
+        if grupo["desc"]:
+            bruto = drive.files().get_media(fileId=grupo["desc"]["id"]).execute()
+            legenda_original = bruto.decode("utf-8", errors="ignore")
+        legenda = gerar_legenda(conteudo[0]["name"], legenda_original)
 
     primeiro_url, primeiro_is_video = None, None
 
@@ -503,7 +644,22 @@ def main():
         is_video = item["mimeType"].startswith("video/")
         url_publica = make_public(drive, item["id"])
         primeiro_url, primeiro_is_video = url_publica, is_video
-        container_id = criar_container_simples(url_publica, legenda, is_video)
+
+        cover_url = None
+        if is_video:
+            capa = achar_capa(grupo["thumbs"], item["name"])
+            if capa:
+                try:
+                    cover_url = make_public(drive, capa["id"])
+                    print(f"Capa do reel: {capa['name']} (a que o criador escolheu)")
+                except Exception as e:
+                    print(f"AVISO: não consegui publicar a capa ({e}); "
+                          "o Instagram vai usar o primeiro quadro.")
+            else:
+                print("Sem thumbnail no grupo: o Instagram usa o primeiro quadro.")
+
+        container_id = criar_container_simples(url_publica, legenda, is_video,
+                                               cover_url)
         aguardar_processamento(container_id, descricao=item["name"])
 
     resultado = publicar(container_id)
@@ -512,10 +668,20 @@ def main():
     if REPOST_TO_STORY_ON_PUBLISH:
         repostar_no_story(primeiro_url, primeiro_is_video, descricao=conteudo[0]["name"])
 
+    # Guarda no proprio arquivo do Drive qual media do Instagram ele virou. E o
+    # que permite, depois, cruzar o desempenho do post com o perfil de origem
+    # sem precisar de banco de dados nenhum.
+    media_id = (resultado or {}).get("id")
+    if media_id:
+        anotar_media_id(drive, todos_itens[0]["id"], media_id)
+
     for item in todos_itens + grupo["thumbs"]:
         move_to_posted(drive, item["id"])
     if grupo["desc"]:
         move_to_posted(drive, grupo["desc"]["id"])
+    if grupo.get("pronta"):
+        # Sem isto o .legenda ficava para tras na fila e virava orfao.
+        move_to_posted(drive, grupo["pronta"]["id"])
 
     print(f"Grupo {grupo['prefixo']} movido para 'ja_postado' "
           f"({len(conteudo)} item(ns) de conteúdo, {len(grupo['thumbs'])} thumbnail(s)).")
