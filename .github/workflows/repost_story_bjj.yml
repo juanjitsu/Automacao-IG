@@ -1,36 +1,22 @@
 name: Instagram Repost Stories (BJJ)
 
-# Reposta 1 post antigo por execução, 22x ao dia, em horários espalhados entre
-# (e fora de) os horários dos posts do feed (post_bjj.yml: 10 posts/dia,
-# 07:00 / 08:30 / 09:00 / 11:00 / 12:00 / 13:30 / 15:00 / 17:30 / 20:00 / 22:00 BRT).
+# Reposta 1 post antigo por execução.
+#
+# RODA A CADA 30 MINUTOS, mas quase sempre não faz nada: quem decide é a função
+# deve_postar() do repost_stories_bjj.py, que conta os stories que já estão no
+# ar pela API. Antes eram 22 crons fixos em minuto :00/:30 e o GitHub Actions
+# pulava boa parte deles em silêncio — o mesmo problema que fazia o feed sair
+# com 3 a 5 posts em vez de 10. Agora execução pulada não dói: a próxima
+# compensa, e o intervalo mínimo impede dois stories colados.
+#
+# Para mudar o ritmo, mexa em META_STORIES_DIA / INTERVALO_MIN / janela abaixo.
 # O controle de quem já foi repostado (stories_postados_bjj.txt) é commitado de
 # volta no repositório a cada execução, porque o GitHub Actions não guarda estado
 # entre execuções sozinho.
 
 on:
   schedule:
-    - cron: "30 9 * * *"    # 06:30 BRT
-    - cron: "30 10 * * *"   # 07:30 BRT
-    - cron: "0 11 * * *"    # 08:00 BRT
-    - cron: "30 12 * * *"   # 09:30 BRT
-    - cron: "0 13 * * *"    # 10:00 BRT
-    - cron: "30 13 * * *"   # 10:30 BRT
-    - cron: "30 14 * * *"   # 11:30 BRT
-    - cron: "30 15 * * *"   # 12:30 BRT
-    - cron: "0 16 * * *"    # 13:00 BRT
-    - cron: "0 17 * * *"    # 14:00 BRT
-    - cron: "30 17 * * *"   # 14:30 BRT
-    - cron: "30 18 * * *"   # 15:30 BRT
-    - cron: "0 19 * * *"    # 16:00 BRT
-    - cron: "30 19 * * *"   # 16:30 BRT
-    - cron: "0 20 * * *"    # 17:00 BRT
-    - cron: "30 21 * * *"   # 18:30 BRT
-    - cron: "0 22 * * *"    # 19:00 BRT
-    - cron: "30 22 * * *"   # 19:30 BRT
-    - cron: "30 23 * * *"   # 20:30 BRT
-    - cron: "0 0 * * *"     # 21:00 BRT
-    - cron: "30 0 * * *"    # 21:30 BRT
-    - cron: "30 2 * * *"    # 23:30 BRT
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -59,10 +45,21 @@ jobs:
           IG_ACCESS_TOKEN_BJJ: ${{ secrets.IG_ACCESS_TOKEN_BJJ }}
           GDRIVE_POSTED_FOLDER_ID_BJJ: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
           PYTHONUNBUFFERED: "1"
+          META_STORIES_DIA: "22"
+          HORA_INICIO_UTC: "10"
+          HORA_FIM_UTC: "2"
+          INTERVALO_MIN: "35"
         run: python repost_stories_bjj.py
 
       - name: Commit tracking file
         run: |
+          # Agora sao 48 execucoes por dia e a maioria nao posta nada. Sem esta
+          # saida antecipada, cada uma delas faria um pull/push a toa, brigando
+          # com os outros workflows que escrevem no repositorio.
+          if git diff --quiet -- stories_postados_bjj.txt; then
+            echo "Controle inalterado: nada a commitar."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add stories_postados_bjj.txt

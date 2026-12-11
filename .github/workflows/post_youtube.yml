@@ -1,0 +1,58 @@
+name: YouTube Shorts Auto Post (BJJ)
+
+# Sobe pro YouTube o que JA foi publicado no Instagram: a fonte e a pasta
+# ja_postados_bjj, nao a fila. Por isso os horarios ficam deslocados dos
+# horarios do post_bjj.yml — primeiro vai pro Instagram, depois pro YouTube.
+#
+# Comeca com 4 por dia de proposito. A cota padrao da YouTube Data API ja deu
+# conta de 6 uploads/dia na regra antiga (1600 unidades por upload, 10.000 por
+# dia); se a sua cota for a nova (100 uploads/dia), da pra subir pra 10 e
+# espelhar o Instagram inteiro. Veja o consumo em
+# console.cloud.google.com -> APIs e servicos -> Cotas antes de aumentar.
+#
+# Os minutos nao sao :00 de proposito: no minuto cheio o GitHub Actions
+# enfileira o mundo todo e os jobs atrasam.
+
+# AGENDAMENTO DESLIGADO ATE O YOUTUBE ESTAR CONFIGURADO.
+# Sem os secrets YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN este
+# workflow falha em toda execucao e enche a caixa de e-mail de erro. Depois de
+# seguir o PASSO_A_PASSO_YOUTUBE.md e testar no botao "Run workflow", tire o
+# comentario das 4 linhas de cron abaixo.
+on:
+  schedule: []
+    # - cron: "17 13 * * *"   # 10:17 BRT
+    # - cron: "23 17 * * *"   # 14:23 BRT
+    # - cron: "11 21 * * *"   # 18:11 BRT
+    # - cron: "41 2 * * *"    # 23:41 BRT
+  workflow_dispatch:
+
+concurrency:
+  group: youtube-post-bjj
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write service account key
+        run: echo '${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}' > service_account.json
+
+      - name: Upload to YouTube
+        env:
+          GDRIVE_POSTED_FOLDER_ID: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: public
+          YT_TAGS: jiujitsu,bjj,grappling,martialarts,shorts
+        run: python youtube_auto_post.py

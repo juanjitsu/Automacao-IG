@@ -50,6 +50,72 @@ TRACKING_FILE = "stories_postados_bjj.txt"
 GRAPH_VERSION = "v21.0"
 DIAS_RECENCIA_FOTO = 30  # fotos só entram na rotação se publicadas nos últimos N dias
 
+# ---------- RITMO ----------
+# O cron do GitHub Actions é "melhor esforço": execuções agendadas são puladas
+# em silêncio, e minuto redondo (:00 e :30) é o pior horário possível. Com 22
+# crons fixos nesses minutos, boa parte nunca rodava. Agora o workflow roda a
+# cada 30 minutos e é AQUI que se decide postar ou não, contando os stories
+# ativos pela API. Execução pulada deixa de doer: a próxima compensa.
+META_STORIES_DIA = int(os.environ.get("META_STORIES_DIA", "22"))
+HORA_INICIO = int(os.environ.get("HORA_INICIO_UTC", "10"))   # 02:00 Los Angeles
+HORA_FIM = int(os.environ.get("HORA_FIM_UTC", "2"))          # 18:00 Los Angeles
+INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "35"))
+
+
+def horas_da_janela():
+    if HORA_INICIO <= HORA_FIM:
+        return list(range(HORA_INICIO, HORA_FIM + 1))
+    return list(range(HORA_INICIO, 24)) + list(range(0, HORA_FIM + 1))
+
+
+def stories_ativos():
+    """Stories das últimas 24h, do mais novo pro mais antigo.
+
+    O endpoint /stories só devolve os que ainda estão no ar, que é exatamente
+    a janela de 24h que nos interessa — não precisa de arquivo de estado.
+    """
+    url = (f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/stories"
+           f"?fields=timestamp&access_token={IG_ACCESS_TOKEN}")
+    r = requests.get(url, timeout=30)
+    r.raise_for_status()
+    saida = []
+    for item in r.json().get("data", []):
+        t = item.get("timestamp")
+        if t:
+            try:
+                saida.append(datetime.datetime.fromisoformat(t))
+            except ValueError:
+                pass
+    return sorted(saida, reverse=True)
+
+
+def deve_postar():
+    """(bool, motivo). Na dúvida, posta: ficar parado é o pior erro."""
+    agora = datetime.datetime.now(datetime.timezone.utc)
+
+    if agora.hour not in horas_da_janela():
+        return False, (f"fora da janela ({HORA_INICIO}h-{HORA_FIM}h UTC); "
+                       f"agora são {agora.hour}h UTC")
+
+    try:
+        ativos = stories_ativos()
+    except Exception as e:
+        print(f"AVISO: não consegui consultar os stories ativos ({e}). "
+              "Seguindo para não ficar parado.", flush=True)
+        return True, "sem dados do histórico"
+
+    if ativos:
+        desde = (agora - ativos[0]).total_seconds() / 60
+        if desde < INTERVALO_MIN:
+            return False, (f"o último story saiu há {desde:.0f} min; "
+                           f"o intervalo mínimo é {INTERVALO_MIN} min")
+
+    if len(ativos) >= META_STORIES_DIA:
+        return False, (f"já há {len(ativos)} stories no ar "
+                       f"(meta: {META_STORIES_DIA}/dia)")
+
+    return True, f"{len(ativos)} story(s) no ar de uma meta de {META_STORIES_DIA}"
+
 
 # ---------- ESTADO ----------
 def carregar_ultimo_tentado():
@@ -214,6 +280,12 @@ def publicar(container_id):
 
 # ---------- PRINCIPAL ----------
 def main():
+    pode, motivo = deve_postar()
+    print(f"Ritmo: {motivo}", flush=True)
+    if not pode:
+        print("Nada a fazer nesta execução.", flush=True)
+        return
+
     print("Listando posts já publicados no Drive...", flush=True)
     drive = get_drive_service()
     posts = listar_posts_postados(drive)

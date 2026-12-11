@@ -1,0 +1,57 @@
+name: Coletar desempenho dos posts (BJJ)
+
+# Roda uma vez por dia e reescreve o desempenho_bjj.csv no proprio repositorio,
+# com os numeros mais recentes de cada post publicado. Como views continuam
+# subindo por dias, reescrever tudo todo dia mantem o arquivo sempre atual.
+#
+# Para ver os dados: abra desempenho_bjj.csv no GitHub (ele ja renderiza como
+# tabela) ou baixe e abra no Sheets.
+
+on:
+  schedule:
+    - cron: "47 14 * * *"   # 11:47 BRT, longe dos horarios de postagem
+  workflow_dispatch:
+
+concurrency:
+  group: insights-bjj
+  cancel-in-progress: false
+
+permissions:
+  contents: write          # necessario para o commit do CSV
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write service account key
+        run: echo '${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}' > service_account.json
+
+      - name: Coletar insights
+        env:
+          GDRIVE_POSTED_FOLDER_ID: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN_BJJ }}
+          CSV_SAIDA: desempenho_bjj.csv
+        run: python coletar_insights_bjj.py
+
+      - name: Commitar o CSV se mudou
+        run: |
+          rm -f service_account.json
+          if git diff --quiet -- desempenho_bjj.csv; then
+            echo "Sem mudanca no CSV."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add desempenho_bjj.csv
+          git commit -m "Desempenho dos posts: atualizacao automatica"
+          git push
