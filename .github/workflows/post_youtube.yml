@@ -1,18 +1,17 @@
 name: YouTube Shorts Auto Post (BJJ)
 
-# Publica no YouTube os videos ja publicados no Instagram.
-# Utiliza a pasta ja_postados_bjj do Google Drive.
-#
-# Agendamento automatico temporariamente desativado.
-# Primeiro vamos validar a publicacao manual.
-#
-# Horarios planejados para ativacao futura:
-# 17 13 * * * - 10:17 BRT
-# 23 17 * * * - 14:23 BRT
-# 11 21 * * * - 18:11 BRT
-# 41 2 * * *  - 23:41 BRT
+# Publica videos da pasta ja_postados_bjj.
+# 6 publicacoes automaticas por dia.
 
 on:
+  schedule:
+    - cron: "17 13 * * *"
+    - cron: "17 16 * * *"
+    - cron: "17 19 * * *"
+    - cron: "17 22 * * *"
+    - cron: "17 1 * * *"
+    - cron: "17 4 * * *"
+
   workflow_dispatch:
 
 concurrency:
@@ -44,5 +43,5 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           YT_PRIVACY: public
-          YT_TAGS: jiujitsu,bjj,grappling,martialarts,shorts
+          YT_TAGS: jiujitsu,bjj,brazilianjiujitsu,grappling,shorts,martialarts,bjjlifestyle,jiujitsulifestyle,submission,nogi,bjjtraining,bjjcreative,jiujitsubrasil
         run: python youtube_auto_post.py
