@@ -126,7 +126,8 @@ def proximo_grupo(drive):
         if m:
             grupos.setdefault(m.group(1), []).append(f)
 
-    for prefixo in sorted(grupos, key=int):
+    # Prefixo >= 90000 = prioridade (IBJJF): sobe primeiro.
+    for prefixo in sorted(grupos, key=lambda p: (0 if int(p) >= 90000 else 1, int(p))):
         itens = grupos[prefixo]
         midias = sorted([f for f in itens if not eh_thumb(f["name"])],
                         key=lambda f: indice(f["name"]))

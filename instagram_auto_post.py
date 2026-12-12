@@ -167,7 +167,15 @@ def get_next_group(drive):
         # sem alternativa, usa todos os grupos mesmo.
         candidatos = list(grupos.keys())
 
-    prefixo_escolhido = random.choice(candidatos)
+    # PRIORIDADE: grupos com prefixo >= 90000 (cobertura IBJJF) furam a fila e
+    # saem primeiro, do mais antigo pro mais novo, sem rodizio de perfil.
+    prioritarios = [p for p in grupos if p.isdigit() and int(p) >= PRIORIDADE_PREFIXO]
+    if prioritarios:
+        prefixo_escolhido = min(prioritarios, key=int)
+        print(f"  PRIORIDADE: grupo {prefixo_escolhido} fura a fila "
+              f"({len(prioritarios)} prioritario(s) na fila).")
+    else:
+        prefixo_escolhido = random.choice(candidatos)
     arquivos_grupo = grupos[prefixo_escolhido]
 
     conteudo, thumbs, desc, pronta = [], [], None, None
@@ -524,6 +532,27 @@ INTERVALO_MINIMO = int(os.environ.get("INTERVALO_MINIMO", "25"))
 FORCAR = os.environ.get("FORCAR_POST", "").lower() in ("1", "true", "yes")
 
 
+# Grupos com prefixo numerico >= este valor sao PRIORITARIOS (furam a fila).
+PRIORIDADE_PREFIXO = int(os.environ.get("PRIORIDADE_PREFIXO", "90000"))
+
+
+def ha_prioridade(drive):
+    """True se ha algum grupo prioritario esperando na fila."""
+    token = None
+    while True:
+        r = drive.files().list(
+            q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false",
+            fields="nextPageToken, files(name)", pageSize=1000, pageToken=token,
+        ).execute()
+        for f in r.get("files", []):
+            m = re.match(r"^(\d+)_", f["name"])
+            if m and int(m.group(1)) >= PRIORIDADE_PREFIXO:
+                return True
+        token = r.get("nextPageToken")
+        if not token:
+            return False
+
+
 def horas_da_janela():
     """Horas UTC em que e permitido postar. A janela pode cruzar a meia-noite."""
     if HORA_INICIO <= HORA_FIM:
@@ -607,6 +636,20 @@ def deve_postar(drive):
         print(f"AVISO: não consegui ler o histórico da automação ({e}). "
               "Seguindo com a postagem para não ficar parado.")
         return True, "sem dados do histórico"
+
+    # Prioridade: ignora a meta diaria e usa so o piso de intervalo.
+    try:
+        prio = ha_prioridade(drive)
+    except Exception as e:
+        print(f"AVISO: nao consegui checar prioridade ({e}).")
+        prio = False
+    if prio:
+        if recentes:
+            desde = (agora - recentes[0]).total_seconds() / 60
+            if desde < INTERVALO_MINIMO:
+                return False, (f"PRIORIDADE na fila, mas o ultimo post saiu ha {desde:.0f} min "
+                               f"(piso {INTERVALO_MINIMO} min)")
+        return True, "PRIORIDADE na fila: ignorando a meta diaria"
 
     desde_quando = inicio_da_janela(agora)
     hoje = [t for t in recentes if t >= desde_quando]
