@@ -10,7 +10,13 @@ name: Instagram Auto Post (BJJ)
 # pior horario possivel, porque e quando todo mundo agenda. Com 10 crons fixos
 # nesses minutos sairam de 3 a 5 posts por dia, com buracos de ate 18 horas.
 #
-# ATUALIZACAO (12/12): o cron de hora em hora NAO era disparado. Em nove horas
+# ATUALIZACAO (12/12, segunda rodada): espacar os crons nao bastou — o que
+# conta e a QUANTIDADE. Com 17 crons o GitHub nao disparou nenhum; o post.yml,
+# com 3, disparou os 3; o do YouTube, com 6, disparou. Entao sao 6 crons, e
+# cada execucao publica ate MAX_POR_EXECUCAO posts, com uma pausa entre eles.
+# 6 execucoes x 2 posts = 12 possiveis por dia, e o limite diario corta em 10.
+#
+# (historico) o cron de hora em hora NAO era disparado. Em nove horas
 # o GitHub nao executou nenhum agendamento deste workflow, enquanto o post.yml,
 # que tem poucos crons espacados, rodou normalmente. Agendamento frequente e
 # engolido. Entao voltamos a crons espacados, um por hora da janela, com minutos
@@ -30,22 +36,11 @@ name: Instagram Auto Post (BJJ)
 on:
   schedule:
     - cron: "41 10 * * *"
-    - cron: "47 11 * * *"
-    - cron: "41 12 * * *"
-    - cron: "41 13 * * *"
-    - cron: "47 14 * * *"
-    - cron: "52 15 * * *"
-    - cron: "17 16 * * *"
-    - cron: "13 17 * * *"
-    - cron: "47 18 * * *"
-    - cron: "41 19 * * *"
-    - cron: "56 20 * * *"
+    - cron: "26 13 * * *"
+    - cron: "13 16 * * *"
+    - cron: "8 19 * * *"
     - cron: "52 21 * * *"
-    - cron: "13 22 * * *"
-    - cron: "8 23 * * *"
-    - cron: "41 0 * * *"
-    - cron: "22 1 * * *"
-    - cron: "13 2 * * *"
+    - cron: "37 0 * * *"
   workflow_dispatch:
 
 # Garante que nunca duas execuções rodem ao mesmo tempo mexendo na mesma fila do
@@ -91,4 +86,6 @@ jobs:
           # Disparo manual pelo botao "Run workflow" posta na hora, sem checar
           # janela, intervalo nem meta. Nas execucoes agendadas fica vazio.
           FORCAR_POST: ${{ github.event_name == 'workflow_dispatch' }}
+          MAX_POR_EXECUCAO: "2"
+          PAUSA_ENTRE_POSTS: "150"
         run: python instagram_auto_post.py
