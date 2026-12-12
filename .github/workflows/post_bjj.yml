@@ -3,31 +3,13 @@ name: Instagram Auto Post (BJJ)
 # Reaproveita o MESMO instagram_auto_post.py da conta de trading — a diferença
 # entre as duas contas é só nos secrets e nas variáveis de ambiente abaixo.
 #
-# POR QUE DE HORA EM HORA, E NAO 10 CRONS FIXOS
-# ---------------------------------------------
-# O cron do GitHub Actions e "melhor esforco": execucoes agendadas sao puladas
-# em silencio quando a infra esta carregada, e minuto redondo (:00 e :30) e o
-# pior horario possivel, porque e quando todo mundo agenda. Com 10 crons fixos
-# nesses minutos sairam de 3 a 5 posts por dia, com buracos de ate 18 horas.
-#
-# ATUALIZACAO (12/12, segunda rodada): espacar os crons nao bastou — o que
-# conta e a QUANTIDADE. Com 17 crons o GitHub nao disparou nenhum; o post.yml,
-# com 3, disparou os 3; o do YouTube, com 6, disparou. Entao sao 6 crons, e
-# cada execucao publica ate MAX_POR_EXECUCAO posts, com uma pausa entre eles.
-# 6 execucoes x 2 posts = 12 possiveis por dia, e o limite diario corta em 10.
-#
-# (historico) o cron de hora em hora NAO era disparado. Em nove horas
-# o GitHub nao executou nenhum agendamento deste workflow, enquanto o post.yml,
-# que tem poucos crons espacados, rodou normalmente. Agendamento frequente e
-# engolido. Entao voltamos a crons espacados, um por hora da janela, com minutos
-# irregulares (nunca :00 nem :30, que e quando o mundo agenda).
-# QUEM DECIDE se posta e o proprio
-# script (funcao deve_postar): ele consulta pela API do Instagram quantos posts
-# ja sairam nas ultimas 24h e ha quanto tempo foi o ultimo. Se uma execucao for
-# pulada, a seguinte compensa; e dois posts nunca saem colados. A maioria das
-# execucoes termina em segundos sem postar nada — sao baratas.
-#
-# Para mudar o ritmo, mexa nas variaveis la embaixo, nao no cron:
+# SIMPLES: 10 horarios por dia, 1 post em cada. Sem limite diario nem
+# intervalo minimo -- todo horario que o GitHub disparar, posta.
+# A fila de prioridade (prefixo >= 90000) continua passando na frente.
+# Horarios em UTC; comentario = Brasil / California.
+# Minutos quebrados de proposito (:00 e :30 sao os mais pulados pelo GitHub).
+
+on:
 #   META_POSTS_DIA  quantos posts por dia (contados nas ultimas 24h)
 #   HORA_INICIO_UTC / HORA_FIM_UTC  janela permitida; pode cruzar a meia-noite
 #   INTERVALO_MIN   minutos minimos entre dois posts
@@ -35,12 +17,16 @@ name: Instagram Auto Post (BJJ)
 
 on:
   schedule:
-    - cron: "41 10 * * *"
-    - cron: "26 13 * * *"
-    - cron: "13 16 * * *"
-    - cron: "8 19 * * *"
-    - cron: "52 21 * * *"
-    - cron: "37 0 * * *"
+    - cron: "7 10 * * *"     # 07:07 BRT / 02:07 LA
+    - cron: "43 11 * * *"    # 08:43 BRT / 03:43 LA
+    - cron: "19 13 * * *"    # 10:19 BRT / 05:19 LA
+    - cron: "56 14 * * *"    # 11:56 BRT / 06:56 LA
+    - cron: "34 16 * * *"    # 13:34 BRT / 08:34 LA
+    - cron: "11 18 * * *"    # 15:11 BRT / 10:11 LA
+    - cron: "47 19 * * *"    # 16:47 BRT / 11:47 LA
+    - cron: "23 21 * * *"    # 18:23 BRT / 13:23 LA
+    - cron: "4 23 * * *"     # 20:04 BRT / 15:04 LA
+    - cron: "38 0 * * *"     # 21:38 BRT / 16:38 LA
   workflow_dispatch:
 
 # Garante que nunca duas execuções rodem ao mesmo tempo mexendo na mesma fila do
@@ -79,13 +65,7 @@ jobs:
             submission if identifiable from the file name or context (guard
             passes, submissions, takedowns, competition footage, training tips).
           REPOST_TO_STORY_ON_PUBLISH: "true"
-          META_POSTS_DIA: "10"
-          HORA_INICIO_UTC: "10"
-          HORA_FIM_UTC: "2"
-          INTERVALO_MIN: "70"
-          # Disparo manual pelo botao "Run workflow" posta na hora, sem checar
-          # janela, intervalo nem meta. Nas execucoes agendadas fica vazio.
-          FORCAR_POST: ${{ github.event_name == 'workflow_dispatch' }}
-          MAX_POR_EXECUCAO: "2"
-          PAUSA_ENTRE_POSTS: "150"
+          # Todo disparo posta 1, agendado ou manual. Sem checar limite nem intervalo.
+          FORCAR_POST: "true"
+          MAX_POR_EXECUCAO: "1"
         run: python instagram_auto_post.py
