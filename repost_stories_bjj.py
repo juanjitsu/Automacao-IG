@@ -60,6 +60,8 @@ META_STORIES_DIA = int(os.environ.get("META_STORIES_DIA", "22"))
 HORA_INICIO = int(os.environ.get("HORA_INICIO_UTC", "10"))   # 02:00 Los Angeles
 HORA_FIM = int(os.environ.get("HORA_FIM_UTC", "2"))          # 18:00 Los Angeles
 INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "35"))
+# Clicar em "Run workflow" e decisao deliberada: posta sem discutir.
+FORCAR = os.environ.get("FORCAR_POST", "").lower() in ("1", "true", "yes")
 
 
 def horas_da_janela():
@@ -92,6 +94,9 @@ def stories_ativos():
 def deve_postar():
     """(bool, motivo). Na dúvida, posta: ficar parado é o pior erro."""
     agora = datetime.datetime.now(datetime.timezone.utc)
+
+    if FORCAR:
+        return True, "execução manual: postando sem checar horário nem limite"
 
     if agora.hour not in horas_da_janela():
         return False, (f"fora da janela ({HORA_INICIO}h-{HORA_FIM}h UTC); "
