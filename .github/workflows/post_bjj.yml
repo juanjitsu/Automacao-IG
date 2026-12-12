@@ -88,4 +88,7 @@ jobs:
           HORA_INICIO_UTC: "10"
           HORA_FIM_UTC: "2"
           INTERVALO_MIN: "70"
+          # Disparo manual pelo botao "Run workflow" posta na hora, sem checar
+          # janela, intervalo nem meta. Nas execucoes agendadas fica vazio.
+          FORCAR_POST: ${{ github.event_name == 'workflow_dispatch' }}
         run: python instagram_auto_post.py

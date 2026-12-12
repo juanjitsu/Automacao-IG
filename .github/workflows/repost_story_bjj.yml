@@ -84,6 +84,7 @@ jobs:
           HORA_INICIO_UTC: "10"
           HORA_FIM_UTC: "2"
           INTERVALO_MIN: "35"
+          FORCAR_POST: ${{ github.event_name == 'workflow_dispatch' }}
         run: python repost_stories_bjj.py
 
       - name: Commit tracking file

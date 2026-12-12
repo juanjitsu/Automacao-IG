@@ -519,6 +519,9 @@ INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "70"))   # minutos entre pos
 # Piso absoluto: por mais atrasado que o dia esteja, dois posts nunca saem
 # com menos que isto entre eles.
 INTERVALO_MINIMO = int(os.environ.get("INTERVALO_MINIMO", "25"))
+# Clicar em "Run workflow" no GitHub e uma decisao deliberada: o sistema
+# obedece e posta, sem discutir janela, intervalo nem meta do dia.
+FORCAR = os.environ.get("FORCAR_POST", "").lower() in ("1", "true", "yes")
 
 
 def horas_da_janela():
@@ -589,6 +592,9 @@ def intervalo_exigido(agora, faltam):
 def deve_postar(drive):
     """(bool, motivo). Em caso de duvida, posta: ficar parado e o pior erro."""
     agora = datetime.datetime.now(datetime.timezone.utc)
+
+    if FORCAR:
+        return True, "execução manual: postando sem checar horário nem limite"
 
     janela = horas_da_janela()
     if agora.hour not in janela:
