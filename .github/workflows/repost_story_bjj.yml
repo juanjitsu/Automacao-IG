@@ -2,7 +2,13 @@ name: Instagram Repost Stories (BJJ)
 
 # Reposta 1 post antigo por execução.
 #
-# ATUALIZACAO (12/12): '7,37 * * * *' nao era disparado pelo GitHub — nove horas
+# ATUALIZACAO (12/12, segunda rodada): espacar os crons nao bastou — o que
+# conta e a QUANTIDADE. Com 17 crons o GitHub nao disparou nenhum; o post.yml,
+# com 3, disparou os 3; o do YouTube, com 6, disparou. Entao sao 6 crons, e
+# cada execucao publica ate MAX_POR_EXECUCAO posts, com uma pausa entre eles.
+# 6 execucoes x 2 posts = 12 possiveis por dia, e o limite diario corta em 10.
+#
+# (historico) '7,37 * * * *' nao era disparado pelo GitHub — nove horas
 # sem uma unica execucao. Agendamento frequente e engolido, entao aqui vao 34
 # crons espacados, em minutos irregulares. A maioria nao faz nada: quem decide é a função
 # deve_postar() do repost_stories_bjj.py, que conta os stories que já estão no
@@ -18,40 +24,12 @@ name: Instagram Repost Stories (BJJ)
 
 on:
   schedule:
-    - cron: "2 10 * * *"
-    - cron: "33 10 * * *"
-    - cron: "16 11 * * *"
-    - cron: "49 11 * * *"
-    - cron: "6 12 * * *"
-    - cron: "33 12 * * *"
-    - cron: "2 13 * * *"
-    - cron: "33 13 * * *"
-    - cron: "2 14 * * *"
-    - cron: "38 14 * * *"
-    - cron: "6 15 * * *"
-    - cron: "33 15 * * *"
-    - cron: "16 16 * * *"
-    - cron: "44 16 * * *"
-    - cron: "16 17 * * *"
-    - cron: "38 17 * * *"
-    - cron: "6 18 * * *"
-    - cron: "44 18 * * *"
-    - cron: "16 19 * * *"
-    - cron: "33 19 * * *"
-    - cron: "2 20 * * *"
-    - cron: "49 20 * * *"
-    - cron: "11 21 * * *"
-    - cron: "49 21 * * *"
-    - cron: "2 22 * * *"
-    - cron: "44 22 * * *"
-    - cron: "11 23 * * *"
-    - cron: "38 23 * * *"
-    - cron: "11 0 * * *"
-    - cron: "33 0 * * *"
-    - cron: "2 1 * * *"
-    - cron: "33 1 * * *"
-    - cron: "16 2 * * *"
-    - cron: "33 2 * * *"
+    - cron: "23 11 * * *"
+    - cron: "9 14 * * *"
+    - cron: "4 17 * * *"
+    - cron: "56 19 * * *"
+    - cron: "41 22 * * *"
+    - cron: "28 1 * * *"
   workflow_dispatch:
 
 permissions:
@@ -85,6 +63,8 @@ jobs:
           HORA_FIM_UTC: "2"
           INTERVALO_MIN: "35"
           FORCAR_POST: ${{ github.event_name == 'workflow_dispatch' }}
+          MAX_POR_EXECUCAO: "4"
+          PAUSA_ENTRE_POSTS: "120"
         run: python repost_stories_bjj.py
 
       - name: Commit tracking file

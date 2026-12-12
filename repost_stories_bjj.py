@@ -289,7 +289,7 @@ def main():
     print(f"Ritmo: {motivo}", flush=True)
     if not pode:
         print("Nada a fazer nesta execução.", flush=True)
-        return
+        return False
 
     print("Listando posts já publicados no Drive...", flush=True)
     drive = get_drive_service()
@@ -347,7 +347,21 @@ def main():
 
     # Avança o cursor de qualquer forma (sucesso ou falha) — nunca revisita.
     registrar_ultimo_tentado(candidato["modified"])
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    # O GitHub dispara cada vez menos agendamentos quanto mais crons o workflow
+    # tem: com 34 nao disparou nenhum. Entao sao 6 crons e cada execucao posta
+    # ate MAX_POR_EXECUCAO stories, com pausa entre eles. Quem decide quantos
+    # continua sendo o deve_postar.
+    MAX_POR_EXECUCAO = int(os.environ.get("MAX_POR_EXECUCAO", "4"))
+    PAUSA_ENTRE_POSTS = int(os.environ.get("PAUSA_ENTRE_POSTS", "120"))
+
+    for n in range(MAX_POR_EXECUCAO):
+        if n:
+            print(f"\nPausa de {PAUSA_ENTRE_POSTS}s antes do próximo story "
+                  f"({n + 1} de {MAX_POR_EXECUCAO}).", flush=True)
+            time.sleep(PAUSA_ENTRE_POSTS)
+        if not main():
+            break

@@ -677,7 +677,7 @@ def main():
     print(f"Ritmo: {motivo}")
     if not pode:
         print("Nada a fazer nesta execução.")
-        return
+        return False
 
     grupo = get_next_group(drive)
 
@@ -778,7 +778,25 @@ def main():
 
     print(f"Grupo {grupo['prefixo']} movido para 'ja_postado' "
           f"({len(conteudo)} item(ns) de conteúdo, {len(grupo['thumbs'])} thumbnail(s)).")
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    # Quantos posts esta execucao pode publicar.
+    #
+    # Por que isto existe: o GitHub dispara cada vez menos agendamentos quanto
+    # mais crons um workflow tem. Com 3 crons roda os 3; com 17, nenhum. Entao
+    # o workflow ficou com poucos crons e cada execucao publica mais de um
+    # post, com uma pausa entre eles pra nao sairem colados. Quem decide
+    # quantos continua sendo o deve_postar: se a meta ja foi atingida, o
+    # segundo nem acontece.
+    MAX_POR_EXECUCAO = int(os.environ.get("MAX_POR_EXECUCAO", "2"))
+    PAUSA_ENTRE_POSTS = int(os.environ.get("PAUSA_ENTRE_POSTS", "150"))
+
+    for n in range(MAX_POR_EXECUCAO):
+        if n:
+            print(f"\nPausa de {PAUSA_ENTRE_POSTS}s antes do próximo post desta "
+                  f"execução ({n + 1} de {MAX_POR_EXECUCAO}).")
+            time.sleep(PAUSA_ENTRE_POSTS)
+        if not main():
+            break
