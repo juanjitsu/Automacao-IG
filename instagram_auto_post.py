@@ -332,6 +332,15 @@ def remover_rotulo_de_credito(texto):
 
 
 def gerar_legenda_bilingue(texto):
+    """Nunca derruba o post: se a traducao falhar, usa a legenda original."""
+    try:
+        return _gerar_legenda_bilingue(texto)
+    except Exception as e:
+        print(f"AVISO: legenda bilingue falhou ({e}); usando a legenda original.")
+        return limitar_hashtags(remover_rotulo_de_credito(texto), MAX_HASHTAGS)
+
+
+def _gerar_legenda_bilingue(texto):
     """Traduz a legenda e mantém um rodapé compartilhado pelas duas versões."""
     texto = remover_rotulo_de_credito(texto)
     tokens = r"(?<!\w)(?:@[\w.]+|#[\w]+)"
@@ -356,7 +365,11 @@ def gerar_legenda_bilingue(texto):
         ),
         messages=[{"role": "user", "content": texto}],
     )
-    traducoes = json.loads(resposta.content[0].text.strip())
+    bruto = "".join(getattr(b, "text", "") for b in resposta.content).strip()
+    m = re.search(r"\{.*\}", bruto, re.S)  # aceita resposta com ```json ou texto em volta
+    if not m:
+        raise ValueError(f"resposta da IA sem JSON: {bruto[:200]!r}")
+    traducoes = json.loads(m.group(0))
     pt = re.sub(tokens, "", remover_rotulo_de_credito(traducoes["pt"])).strip()
     en = re.sub(tokens, "", remover_rotulo_de_credito(traducoes["en"])).strip()
     if not pt or not en:
