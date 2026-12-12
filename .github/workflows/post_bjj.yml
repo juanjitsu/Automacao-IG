@@ -3,9 +3,8 @@ name: Instagram Auto Post (BJJ)
 # Reaproveita o MESMO instagram_auto_post.py da conta de trading — a diferença
 # entre as duas contas é só nos secrets e nas variáveis de ambiente abaixo.
 #
-# SIMPLES: 10 horarios por dia, 1 post em cada. Sem limite diario nem
-# intervalo minimo -- todo horario que o GitHub disparar, posta.
-# A fila de prioridade (prefixo >= 90000) continua passando na frente.
+# 10 horários por dia, 1 post normal por disparo.
+# Com fila prioritária, até 2 por disparo, limitados a 20 por janela diária.
 # Horarios em UTC; comentario = Brasil / California.
 # Minutos quebrados de proposito (:00 e :30 sao os mais pulados pelo GitHub).
 
@@ -66,7 +65,8 @@ jobs:
             passes, submissions, takedowns, competition footage, training tips).
           LEGENDA_BILINGUE: "true"
           REPOST_TO_STORY_ON_PUBLISH: "true"
-          # Todo disparo posta 1, agendado ou manual. Sem checar limite nem intervalo.
+          # A segunda vaga só é usada enquanto houver mídia prioritária.
           FORCAR_POST: "true"
-          MAX_POR_EXECUCAO: "1"
+          MAX_POR_EXECUCAO: "2"
+          META_PRIORIDADE_DIA: "20"
         run: python instagram_auto_post.py

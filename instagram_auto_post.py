@@ -170,11 +170,13 @@ def get_next_group(drive):
         # sem alternativa, usa todos os grupos mesmo.
         candidatos = list(grupos.keys())
 
-    # PRIORIDADE: grupos com prefixo >= 90000 (cobertura IBJJF) furam a fila e
-    # saem primeiro, do mais antigo pro mais novo, sem rodizio de perfil.
+    # PRIORIDADE: grupos com prefixo >= 90000 furam a fila, sem rodízio de perfil.
     prioritarios = [p for p in grupos if p.isdigit() and int(p) >= PRIORIDADE_PREFIXO]
     if prioritarios:
-        prefixo_escolhido = min(prioritarios, key=int)
+        if META_PRIORIDADE_DIA:
+            prefixo_escolhido = max(prioritarios, key=int)
+        else:
+            prefixo_escolhido = min(prioritarios, key=int)
         print(f"  PRIORIDADE: grupo {prefixo_escolhido} fura a fila "
               f"({len(prioritarios)} prioritario(s) na fila).")
     else:
@@ -580,6 +582,7 @@ def publicar(container_id):
 # de 18 horas. Por isso o workflow agora roda DE HORA EM HORA e quem decide se
 # posta e este bloco: se uma execucao foi pulada, a proxima compensa.
 META_POSTS_DIA = int(os.environ.get("META_POSTS_DIA", "10"))
+META_PRIORIDADE_DIA = int(os.environ.get("META_PRIORIDADE_DIA", "0"))
 HORA_INICIO = int(os.environ.get("HORA_INICIO_UTC", "10"))   # 02:00 Los Angeles
 HORA_FIM = int(os.environ.get("HORA_FIM_UTC", "2"))          # 18:00 Los Angeles
 INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "70"))   # minutos entre posts
@@ -729,7 +732,7 @@ def deve_postar(drive):
                   f"faltam {faltam}, intervalo atual {minimo:.0f} min")
 
 
-def main():
+def main(somente_prioridade=False):
     drive = get_drive_service()
 
     pode, motivo = deve_postar(drive)
@@ -743,6 +746,18 @@ def main():
     if not grupo or not grupo["conteudo"]:
         print("Fila vazia. Nada para postar.")
         return
+
+    prioritario = int(grupo["prefixo"]) >= PRIORIDADE_PREFIXO
+    if somente_prioridade and not prioritario:
+        print("Fila prioritária encerrou; preservando a cadência normal.")
+        return False
+    if META_PRIORIDADE_DIA and prioritario:
+        agora = datetime.datetime.now(datetime.timezone.utc)
+        inicio = inicio_da_janela(agora)
+        total = sum(inicio <= publicado <= agora for publicado in posts_do_sistema(drive))
+        print(f"Prioridade: {total}/{META_PRIORIDADE_DIA} posts nesta janela.")
+        if total >= META_PRIORIDADE_DIA:
+            return False
 
     # O Instagram aceita no máximo 10 itens por carrossel. Publica os 10 primeiros;
     # o grupo inteiro é movido para 'ja_postado' no final do mesmo jeito.
@@ -841,7 +856,8 @@ def main():
 
     print(f"Grupo {grupo['prefixo']} movido para 'ja_postado' "
           f"({len(conteudo)} item(ns) de conteúdo, {len(grupo['thumbs'])} thumbnail(s)).")
-    return True
+    # Com a meta de prioridade ativa, um post normal termina a rodada.
+    return not META_PRIORIDADE_DIA or prioritario
 
 
 if __name__ == "__main__":
@@ -861,5 +877,5 @@ if __name__ == "__main__":
             print(f"\nPausa de {PAUSA_ENTRE_POSTS}s antes do próximo post desta "
                   f"execução ({n + 1} de {MAX_POR_EXECUCAO}).")
             time.sleep(PAUSA_ENTRE_POSTS)
-        if not main():
+        if not main(somente_prioridade=bool(META_PRIORIDADE_DIA and n)):
             break
