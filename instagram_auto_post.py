@@ -516,6 +516,9 @@ META_POSTS_DIA = int(os.environ.get("META_POSTS_DIA", "10"))
 HORA_INICIO = int(os.environ.get("HORA_INICIO_UTC", "10"))   # 02:00 Los Angeles
 HORA_FIM = int(os.environ.get("HORA_FIM_UTC", "2"))          # 18:00 Los Angeles
 INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "70"))   # minutos entre posts
+# Piso absoluto: por mais atrasado que o dia esteja, dois posts nunca saem
+# com menos que isto entre eles.
+INTERVALO_MINIMO = int(os.environ.get("INTERVALO_MINIMO", "25"))
 
 
 def horas_da_janela():
@@ -546,6 +549,37 @@ def posts_recentes():
     return sorted(saida, reverse=True)
 
 
+def inicio_da_janela(agora):
+    """Momento em que a janela de postagem de hoje comecou.
+
+    Contar "ultimas 24 horas" parecia natural e estava errado: uma rajada de
+    posts numa noite continua dentro da janela no dia seguinte e trava tudo por
+    horas. Contando a partir do inicio da janela diaria, cada dia comeca do
+    zero e o passado nao contamina o presente.
+    """
+    hoje = agora.replace(hour=HORA_INICIO, minute=0, second=0, microsecond=0)
+    if hoje <= agora:
+        return hoje
+    return hoje - datetime.timedelta(days=1)
+
+
+def intervalo_exigido(agora, faltam):
+    """Minutos minimos entre posts, apertados quando o dia esta acabando.
+
+    O cron do GitHub pula execucoes; se isso roubar metade do dia, insistir nos
+    70 minutos faz a meta nunca ser alcancada. Entao o intervalo encolhe na
+    medida do que ainda cabe — mas nunca abaixo de INTERVALO_MINIMO, pra nunca
+    virar rajada.
+    """
+    if faltam <= 0:
+        return INTERVALO_MIN
+    fim = inicio_da_janela(agora) + datetime.timedelta(hours=len(horas_da_janela()))
+    restam = (fim - agora).total_seconds() / 60
+    if restam <= 0:
+        return INTERVALO_MIN
+    return max(INTERVALO_MINIMO, min(INTERVALO_MIN, restam / faltam))
+
+
 def deve_postar():
     """(bool, motivo). Em caso de duvida, posta: ficar parado e o pior erro."""
     agora = datetime.datetime.now(datetime.timezone.utc)
@@ -562,20 +596,23 @@ def deve_postar():
               "Seguindo com a postagem para não ficar parado.")
         return True, "sem dados do histórico"
 
-    if recentes:
-        desde = (agora - recentes[0]).total_seconds() / 60
-        if desde < INTERVALO_MIN:
-            return False, (f"o último post saiu há {desde:.0f} min; "
-                           f"o intervalo mínimo é {INTERVALO_MIN} min")
+    desde_quando = inicio_da_janela(agora)
+    hoje = [t for t in recentes if t >= desde_quando]
+    faltam = META_POSTS_DIA - len(hoje)
 
-    inicio_do_dia = agora - datetime.timedelta(hours=24)
-    hoje = [t for t in recentes if t >= inicio_do_dia]
-    if len(hoje) >= META_POSTS_DIA:
-        return False, (f"já saíram {len(hoje)} posts nas últimas 24h "
+    if faltam <= 0:
+        return False, (f"já saíram {len(hoje)} posts desde o início da janela "
                        f"(meta: {META_POSTS_DIA})")
 
-    return True, (f"{len(hoje)} post(s) nas últimas 24h de uma meta de "
-                  f"{META_POSTS_DIA}")
+    minimo = intervalo_exigido(agora, faltam)
+    if recentes:
+        desde = (agora - recentes[0]).total_seconds() / 60
+        if desde < minimo:
+            return False, (f"{len(hoje)}/{META_POSTS_DIA} hoje; o último saiu há "
+                           f"{desde:.0f} min e o intervalo agora é {minimo:.0f} min")
+
+    return True, (f"{len(hoje)}/{META_POSTS_DIA} posts desde o início da janela; "
+                  f"faltam {faltam}, intervalo atual {minimo:.0f} min")
 
 
 def main():
