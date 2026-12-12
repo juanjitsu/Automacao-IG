@@ -152,6 +152,13 @@ def get_next_group(drive):
         )
     grupos = {p: arqs for p, arqs in grupos.items() if tem_midia(arqs)}
 
+    if META_PRIORIDADE_DIA:
+        prioritarios = [p for p in grupos if int(p) >= PRIORIDADE_PREFIXO]
+        if prioritarios:
+            reserva = max(prioritarios, key=int)
+            del grupos[reserva]
+            print(f"  PRIORIDADE: grupo {reserva} mantido em reserva para sincronização.")
+
     if not grupos:
         return None
 
