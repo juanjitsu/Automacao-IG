@@ -132,7 +132,13 @@ def proximo_grupo(drive):
                         key=lambda f: indice(f["name"]))
         if not midias:
             continue
-        if (midias[0].get("appProperties") or {}).get(MARCA_JA_SUBIU):
+        marca = (midias[0].get("appProperties") or {}).get(MARCA_JA_SUBIU)
+        if marca:
+            if marca.startswith("enviando-"):
+                print(f"AVISO: grupo {prefixo} esta reservado desde {marca[9:]} e "
+                      f"nunca terminou de subir. Confira no canal se ele existe: "
+                      f"se nao existir, apague a propriedade 'yt' do arquivo no "
+                      f"Drive para devolve-lo a fila.")
             continue
 
         # So video unico vai pro YouTube. Carrossel fica de fora: o Short sairia
@@ -273,9 +279,26 @@ def main():
     local = "video_para_youtube" + os.path.splitext(nome)[1].lower()
     baixar(drive, video["id"], local)
 
+    # Marca ANTES de subir. Marcar depois abre uma janela em que o video ja
+    # esta no YouTube mas o Drive ainda nao sabe: se o runner morre ou o Drive
+    # recusa a escrita nesse intervalo, a proxima execucao sobe o mesmo video
+    # outra vez. Entre publicar duas vezes e nao publicar, o erro barato e nao
+    # publicar — entao a marca vem primeiro.
+    reserva = f"enviando-{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%SZ}"
+    if not marcar(drive, grupo["ancora"]["id"], reserva):
+        print("Nao consegui reservar o arquivo no Drive antes de subir. "
+              "Parando aqui para nao arriscar publicar em duplicidade.")
+        os.remove(local)
+        return 1
+
     try:
         youtube = get_youtube()
         resultado = subir(youtube, local, titulo, descricao)
+    except Exception:
+        # O upload falhou: devolve o arquivo para a fila, senao ele ficaria
+        # reservado para sempre e nunca subiria.
+        marcar(drive, grupo["ancora"]["id"], None)
+        raise
     finally:
         if os.path.exists(local):
             os.remove(local)
@@ -284,8 +307,9 @@ def main():
     print(f"Publicado: https://youtube.com/shorts/{vid}")
 
     if not marcar(drive, grupo["ancora"]["id"], vid or "ok"):
-        print("ATENCAO: o video subiu mas nao consegui marcar no Drive. "
-              "Na proxima execucao ele pode subir de novo — confira o canal.")
+        print(f"AVISO: o video subiu, mas nao consegui trocar a reserva pelo id. "
+              f"O arquivo continua marcado como '{reserva}', entao NAO vai subir "
+              f"de novo — so o id da publicacao e que ficou faltando.")
 
 
 if __name__ == "__main__":

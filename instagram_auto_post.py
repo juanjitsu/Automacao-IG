@@ -516,6 +516,9 @@ META_POSTS_DIA = int(os.environ.get("META_POSTS_DIA", "10"))
 HORA_INICIO = int(os.environ.get("HORA_INICIO_UTC", "10"))   # 02:00 Los Angeles
 HORA_FIM = int(os.environ.get("HORA_FIM_UTC", "2"))          # 18:00 Los Angeles
 INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "70"))   # minutos entre posts
+# Piso absoluto: por mais atrasado que o dia esteja, dois posts nunca saem
+# com menos que isto entre eles.
+INTERVALO_MINIMO = int(os.environ.get("INTERVALO_MINIMO", "25"))
 
 
 def horas_da_janela():
@@ -525,28 +528,65 @@ def horas_da_janela():
     return list(range(HORA_INICIO, 24)) + list(range(0, HORA_FIM + 1))
 
 
-def posts_recentes():
-    """Horarios dos ultimos posts, do mais novo pro mais antigo.
+def posts_do_sistema(drive):
+    """Horarios dos posts que ESTA automacao publicou, do mais novo ao mais antigo.
 
-    Vem da API do Instagram, nao do Drive: e a unica fonte que sobrevive a
-    pasta 'ja_postados' ser esvaziada, e nao depende de relogio de arquivo.
+    Conta pela marca ig_postado_em que o proprio script grava no arquivo ao
+    publicar, e nao pela API do Instagram. A diferenca importa: post feito a
+    mao pelo aplicativo nao entra nesta conta, entao os 10 programados saem de
+    qualquer jeito e postar a mao nao rouba vaga do automatico.
     """
-    url = (f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
-           f"?fields=timestamp&limit=25&access_token={IG_ACCESS_TOKEN}")
-    r = requests.get(url, timeout=30)
-    r.raise_for_status()
-    saida = []
-    for item in r.json().get("data", []):
-        t = item.get("timestamp")
-        if t:
-            try:
-                saida.append(datetime.datetime.fromisoformat(t))
-            except ValueError:
-                pass
-    return sorted(saida, reverse=True)
+    saida, token = [], None
+    while True:
+        r = drive.files().list(
+            q=f"'{GDRIVE_POSTED_FOLDER_ID}' in parents and trashed = false",
+            fields="nextPageToken, files(appProperties)",
+            pageSize=1000, pageToken=token,
+        ).execute()
+        for f in r.get("files", []):
+            quando = (f.get("appProperties") or {}).get("ig_postado_em")
+            if quando:
+                try:
+                    saida.append(datetime.datetime.fromisoformat(quando))
+                except ValueError:
+                    pass
+        token = r.get("nextPageToken")
+        if not token:
+            return sorted(saida, reverse=True)
 
 
-def deve_postar():
+def inicio_da_janela(agora):
+    """Momento em que a janela de postagem de hoje comecou.
+
+    Contar "ultimas 24 horas" parecia natural e estava errado: uma rajada de
+    posts numa noite continua dentro da janela no dia seguinte e trava tudo por
+    horas. Contando a partir do inicio da janela diaria, cada dia comeca do
+    zero e o passado nao contamina o presente.
+    """
+    hoje = agora.replace(hour=HORA_INICIO, minute=0, second=0, microsecond=0)
+    if hoje <= agora:
+        return hoje
+    return hoje - datetime.timedelta(days=1)
+
+
+def intervalo_exigido(agora, faltam):
+    """Minutos minimos entre posts, apertados quando o dia esta acabando.
+
+    O cron do GitHub pula execucoes; se isso roubar metade do dia, insistir nos
+    70 minutos faz a meta nunca ser alcancada. Entao o intervalo encolhe na
+    medida do que ainda cabe — mas nunca abaixo de INTERVALO_MINIMO, pra nunca
+    virar rajada.
+    """
+    if faltam <= 0:
+        return INTERVALO_MIN
+    fim = inicio_da_janela(agora) + datetime.timedelta(hours=len(horas_da_janela()))
+    restam = (fim - agora).total_seconds() / 60
+    if restam <= 0:
+        return INTERVALO_MIN
+    return max(INTERVALO_MINIMO, min(INTERVALO_MIN, restam / faltam))
+
+
+def deve_postar(drive):
     """(bool, motivo). Em caso de duvida, posta: ficar parado e o pior erro."""
     agora = datetime.datetime.now(datetime.timezone.utc)
 
@@ -556,36 +596,40 @@ def deve_postar():
                        f"agora sao {agora.hour}h UTC")
 
     try:
-        recentes = posts_recentes()
+        recentes = posts_do_sistema(drive)
     except Exception as e:
-        print(f"AVISO: não consegui consultar os posts recentes ({e}). "
+        print(f"AVISO: não consegui ler o histórico da automação ({e}). "
               "Seguindo com a postagem para não ficar parado.")
         return True, "sem dados do histórico"
 
-    if recentes:
-        desde = (agora - recentes[0]).total_seconds() / 60
-        if desde < INTERVALO_MIN:
-            return False, (f"o último post saiu há {desde:.0f} min; "
-                           f"o intervalo mínimo é {INTERVALO_MIN} min")
+    desde_quando = inicio_da_janela(agora)
+    hoje = [t for t in recentes if t >= desde_quando]
+    faltam = META_POSTS_DIA - len(hoje)
 
-    inicio_do_dia = agora - datetime.timedelta(hours=24)
-    hoje = [t for t in recentes if t >= inicio_do_dia]
-    if len(hoje) >= META_POSTS_DIA:
-        return False, (f"já saíram {len(hoje)} posts nas últimas 24h "
+    if faltam <= 0:
+        return False, (f"a automação já publicou {len(hoje)} posts nesta janela "
                        f"(meta: {META_POSTS_DIA})")
 
-    return True, (f"{len(hoje)} post(s) nas últimas 24h de uma meta de "
-                  f"{META_POSTS_DIA}")
+    minimo = intervalo_exigido(agora, faltam)
+    if recentes:
+        desde = (agora - recentes[0]).total_seconds() / 60
+        if desde < minimo:
+            return False, (f"{len(hoje)}/{META_POSTS_DIA} hoje; o último saiu há "
+                           f"{desde:.0f} min e o intervalo agora é {minimo:.0f} min")
+
+    return True, (f"{len(hoje)}/{META_POSTS_DIA} automáticos nesta janela; "
+                  f"faltam {faltam}, intervalo atual {minimo:.0f} min")
 
 
 def main():
-    pode, motivo = deve_postar()
+    drive = get_drive_service()
+
+    pode, motivo = deve_postar(drive)
     print(f"Ritmo: {motivo}")
     if not pode:
         print("Nada a fazer nesta execução.")
         return
 
-    drive = get_drive_service()
     grupo = get_next_group(drive)
 
     if not grupo or not grupo["conteudo"]:

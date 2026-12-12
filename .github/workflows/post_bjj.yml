@@ -10,7 +10,12 @@ name: Instagram Auto Post (BJJ)
 # pior horario possivel, porque e quando todo mundo agenda. Com 10 crons fixos
 # nesses minutos sairam de 3 a 5 posts por dia, com buracos de ate 18 horas.
 #
-# Agora roda 24 vezes por dia, no minuto 23, e QUEM DECIDE se posta e o proprio
+# ATUALIZACAO (12/12): o cron de hora em hora NAO era disparado. Em nove horas
+# o GitHub nao executou nenhum agendamento deste workflow, enquanto o post.yml,
+# que tem poucos crons espacados, rodou normalmente. Agendamento frequente e
+# engolido. Entao voltamos a crons espacados, um por hora da janela, com minutos
+# irregulares (nunca :00 nem :30, que e quando o mundo agenda).
+# QUEM DECIDE se posta e o proprio
 # script (funcao deve_postar): ele consulta pela API do Instagram quantos posts
 # ja sairam nas ultimas 24h e ha quanto tempo foi o ultimo. Se uma execucao for
 # pulada, a seguinte compensa; e dois posts nunca saem colados. A maioria das
@@ -24,7 +29,23 @@ name: Instagram Auto Post (BJJ)
 
 on:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "41 10 * * *"
+    - cron: "47 11 * * *"
+    - cron: "41 12 * * *"
+    - cron: "41 13 * * *"
+    - cron: "47 14 * * *"
+    - cron: "52 15 * * *"
+    - cron: "17 16 * * *"
+    - cron: "13 17 * * *"
+    - cron: "47 18 * * *"
+    - cron: "41 19 * * *"
+    - cron: "56 20 * * *"
+    - cron: "52 21 * * *"
+    - cron: "13 22 * * *"
+    - cron: "8 23 * * *"
+    - cron: "41 0 * * *"
+    - cron: "22 1 * * *"
+    - cron: "13 2 * * *"
   workflow_dispatch:
 
 # Garante que nunca duas execuções rodem ao mesmo tempo mexendo na mesma fila do
