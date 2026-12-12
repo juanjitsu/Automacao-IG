@@ -348,7 +348,8 @@ def _gerar_legenda_bilingue(texto):
     if not any(letra.isalpha() for letra in corpo):
         return limitar_hashtags(texto, MAX_HASHTAGS)
     if re.match(r"^🇧🇷\s", texto) and re.search(r"(?m)^🇺🇸\s", texto):
-        return limitar_hashtags(texto, MAX_HASHTAGS)
+        legenda = limitar_hashtags(texto, MAX_HASHTAGS)
+        return re.sub(r"[ \t]*\n[ \t\n]*(?=🇺🇸[ \t])", "\n\n\n", legenda, count=1)
 
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
     resposta = client.messages.create(
@@ -380,7 +381,7 @@ def _gerar_legenda_bilingue(texto):
     tags = [item for item in mencoes if item.startswith("#")]
     if not tags:
         tags = list(dict.fromkeys(re.findall(r"#[\w]+", traducoes["hashtags"])))
-    legenda = f"🇧🇷 {pt}\n🇺🇸 {en}"
+    legenda = f"🇧🇷 {pt}\n\n\n🇺🇸 {en}"
     if creditos:
         legenda += "\n\n" + " ".join(creditos)
     if tags:
