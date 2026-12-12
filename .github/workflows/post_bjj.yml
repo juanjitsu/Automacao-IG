@@ -64,6 +64,7 @@ jobs:
             a Brazilian Jiu-Jitsu post. Mention the technique, position or
             submission if identifiable from the file name or context (guard
             passes, submissions, takedowns, competition footage, training tips).
+          LEGENDA_BILINGUE: "true"
           REPOST_TO_STORY_ON_PUBLISH: "true"
           # Todo disparo posta 1, agendado ou manual. Sem checar limite nem intervalo.
           FORCAR_POST: "true"
