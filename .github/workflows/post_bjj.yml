@@ -10,12 +10,6 @@ name: Instagram Auto Post (BJJ)
 # Minutos quebrados de proposito (:00 e :30 sao os mais pulados pelo GitHub).
 
 on:
-#   META_POSTS_DIA  quantos posts por dia (contados nas ultimas 24h)
-#   HORA_INICIO_UTC / HORA_FIM_UTC  janela permitida; pode cruzar a meia-noite
-#   INTERVALO_MIN   minutos minimos entre dois posts
-# Voce esta em Los Angeles (UTC-8), entao 10h-2h UTC e 02:00-18:00 ai.
-
-on:
   schedule:
     - cron: "7 10 * * *"     # 07:07 BRT / 02:07 LA
     - cron: "43 11 * * *"    # 08:43 BRT / 03:43 LA
