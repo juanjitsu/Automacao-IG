@@ -4,7 +4,7 @@ name: Instagram Auto Post (BJJ)
 # entre as duas contas é só nos secrets e nas variáveis de ambiente abaixo.
 #
 # 10 horários por dia, 1 post normal por disparo.
-# Com fila prioritária, até 2 por disparo, limitados a 20 por janela diária.
+# Com fila prioritária, até 2 por disparo e 20 por dia após o Mundial.
 # Horarios em UTC; comentario = Brasil / California.
 # Minutos quebrados de proposito (:00 e :30 sao os mais pulados pelo GitHub).
 
@@ -63,4 +63,7 @@ jobs:
           FORCAR_POST: "true"
           MAX_POR_EXECUCAO: "2"
           META_PRIORIDADE_DIA: "20"
+          MAX_POR_EXECUCAO_MUNDIAL: "4"
+          META_PRIORIDADE_MUNDIAL: "40"
+          FIM_PRIORIDADE_MUNDIAL: "2026-12-15T00:00:00-08:00"
         run: python instagram_auto_post.py

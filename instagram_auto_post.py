@@ -604,6 +604,8 @@ def publicar(container_id):
 # posta e este bloco: se uma execucao foi pulada, a proxima compensa.
 META_POSTS_DIA = int(os.environ.get("META_POSTS_DIA", "10"))
 META_PRIORIDADE_DIA = int(os.environ.get("META_PRIORIDADE_DIA", "0"))
+META_PRIORIDADE_MUNDIAL = int(os.environ.get("META_PRIORIDADE_MUNDIAL", "0"))
+FIM_PRIORIDADE_MUNDIAL = os.environ.get("FIM_PRIORIDADE_MUNDIAL")
 HORA_INICIO = int(os.environ.get("HORA_INICIO_UTC", "10"))   # 02:00 Los Angeles
 HORA_FIM = int(os.environ.get("HORA_FIM_UTC", "2"))          # 18:00 Los Angeles
 INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN", "70"))   # minutos entre posts
@@ -617,6 +619,13 @@ FORCAR = os.environ.get("FORCAR_POST", "").lower() in ("1", "true", "yes")
 
 # Grupos com prefixo numerico >= este valor sao PRIORITARIOS (furam a fila).
 PRIORIDADE_PREFIXO = int(os.environ.get("PRIORIDADE_PREFIXO", "90000"))
+
+
+def prioridade_mundial_ativa(agora):
+    return bool(
+        FIM_PRIORIDADE_MUNDIAL
+        and agora < datetime.datetime.fromisoformat(FIM_PRIORIDADE_MUNDIAL)
+    )
 
 
 def ha_prioridade(drive):
@@ -706,7 +715,7 @@ def deve_postar(drive):
     agora = datetime.datetime.now(datetime.timezone.utc)
 
     if FORCAR:
-        return True, "execução manual: postando sem checar horário nem limite"
+        return True, "postagem forçada: janela e ritmo normais ignorados"
 
     janela = horas_da_janela()
     if agora.hour not in janela:
@@ -776,8 +785,9 @@ def main(somente_prioridade=False):
         agora = datetime.datetime.now(datetime.timezone.utc)
         inicio = inicio_da_janela(agora)
         total = sum(inicio <= publicado <= agora for publicado in posts_do_sistema(drive))
-        print(f"Prioridade: {total}/{META_PRIORIDADE_DIA} posts nesta janela.")
-        if total >= META_PRIORIDADE_DIA:
+        meta = META_PRIORIDADE_MUNDIAL if prioridade_mundial_ativa(agora) else META_PRIORIDADE_DIA
+        print(f"Prioridade: {total}/{meta} posts nesta janela.")
+        if total >= meta:
             return False
 
     # O Instagram aceita no máximo 10 itens por carrossel. Publica os 10 primeiros;
@@ -891,12 +901,15 @@ if __name__ == "__main__":
     # quantos continua sendo o deve_postar: se a meta ja foi atingida, o
     # segundo nem acontece.
     MAX_POR_EXECUCAO = int(os.environ.get("MAX_POR_EXECUCAO", "2"))
+    MAX_POR_EXECUCAO_MUNDIAL = int(os.environ.get("MAX_POR_EXECUCAO_MUNDIAL", str(MAX_POR_EXECUCAO)))
+    agora = datetime.datetime.now(datetime.timezone.utc)
+    limite_rodada = MAX_POR_EXECUCAO_MUNDIAL if prioridade_mundial_ativa(agora) else MAX_POR_EXECUCAO
     PAUSA_ENTRE_POSTS = int(os.environ.get("PAUSA_ENTRE_POSTS", "150"))
 
-    for n in range(MAX_POR_EXECUCAO):
+    for n in range(limite_rodada):
         if n:
             print(f"\nPausa de {PAUSA_ENTRE_POSTS}s antes do próximo post desta "
-                  f"execução ({n + 1} de {MAX_POR_EXECUCAO}).")
+                  f"execução ({n + 1} de {limite_rodada}).")
             time.sleep(PAUSA_ENTRE_POSTS)
         if not main(somente_prioridade=bool(META_PRIORIDADE_DIA and n)):
             break
