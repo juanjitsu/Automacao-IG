@@ -107,6 +107,22 @@ def indice_no_carrossel(arquivo):
     return (1, 0, arquivo["name"])
 
 
+def sincronizacao_tem_uma_hora(arquivos, agora):
+    """Libera a reserva uma hora após o arquivo mais recente do grupo."""
+    corte = agora - datetime.timedelta(hours=1)
+    for arquivo in arquivos:
+        datas = [arquivo.get(campo) for campo in ("createdTime", "modifiedTime")]
+        if not any(datas):
+            return False
+        for data in filter(None, datas):
+            try:
+                if datetime.datetime.fromisoformat(data.replace("Z", "+00:00")) > corte:
+                    return False
+            except (ValueError, TypeError):
+                return False
+    return bool(arquivos)
+
+
 def get_next_group(drive):
     """
     Retorna o próximo grupo de arquivos da fila: todos os arquivos que compartilham
@@ -121,7 +137,7 @@ def get_next_group(drive):
     while True:
         results = drive.files().list(
             q=f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false",
-            fields="nextPageToken, files(id, name, mimeType)",
+            fields="nextPageToken, files(id, name, mimeType, createdTime, modifiedTime)",
             orderBy="name",
             pageSize=1000,
             pageToken=page_token,
@@ -156,8 +172,10 @@ def get_next_group(drive):
         prioritarios = [p for p in grupos if int(p) >= PRIORIDADE_PREFIXO]
         if prioritarios:
             reserva = max(prioritarios, key=int)
-            del grupos[reserva]
-            print(f"  PRIORIDADE: grupo {reserva} mantido em reserva para sincronização.")
+            agora = datetime.datetime.now(datetime.timezone.utc)
+            if not sincronizacao_tem_uma_hora(grupos[reserva], agora):
+                del grupos[reserva]
+                print(f"  PRIORIDADE: grupo {reserva} reservado por até 1h após a última alteração.")
 
     if not grupos:
         return None
