@@ -58,7 +58,7 @@ jobs:
             submission if identifiable from the file name or context (guard
             passes, submissions, takedowns, competition footage, training tips).
           LEGENDA_BILINGUE: "true"
-          REPOST_TO_STORY_ON_PUBLISH: "true"
+          REPOST_TO_STORY_ON_PUBLISH: "false"
           # A segunda vaga só é usada enquanto houver mídia prioritária.
           FORCAR_POST: "true"
           MAX_POR_EXECUCAO: "2"

@@ -37,6 +37,8 @@ permissions:
 
 jobs:
   repost:
+    # Pausa temporária para medir a distribuição do feed.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
