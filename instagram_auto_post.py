@@ -493,6 +493,15 @@ def chamar_graph(endpoint, payload, descricao=""):
     return r.json()["id"]
 
 
+# Convite de collab. Vazio = não envia nada (BJJ continua igual).
+COLABORADOR_IG = os.environ.get("COLABORADOR_IG", "").strip().lstrip("@")
+
+def adicionar_colaborador(payload):
+    if COLABORADOR_IG:
+        payload["collaborators"] = json.dumps([COLABORADOR_IG])
+    return payload
+
+
 # ---------- INSTAGRAM: POST SIMPLES ----------
 def criar_container_simples(media_url, caption, is_video, cover_url=None):
     endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{IG_USER_ID}/media"
@@ -512,6 +521,7 @@ def criar_container_simples(media_url, caption, is_video, cover_url=None):
     else:
         payload["image_url"] = media_url
 
+    adicionar_colaborador(payload)
     return chamar_graph(endpoint, payload, "post simples")
 
 
@@ -541,6 +551,7 @@ def criar_container_carrossel(children_ids, caption):
         "caption": caption,
         "access_token": IG_ACCESS_TOKEN,
     }
+    adicionar_colaborador(payload)
     return chamar_graph(endpoint, payload, "container pai do carrossel")
 
 
