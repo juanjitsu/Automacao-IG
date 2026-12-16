@@ -6,6 +6,8 @@ name: Instagram Auto Post (Leglocks)
 
 on:
   schedule:
+    - cron: "6 10 * * *"     # 02:06 LA (PST, UTC-8)
+    - cron: "10 22 * * *"    # 14:10 LA (PST, UTC-8)
     - cron: "27 10 * * *"    # 07:27 BRT / 02:27 LA
     - cron: "2 11 * * *"     # 08:02 BRT / 03:02 LA
     - cron: "51 13 * * *"    # 10:51 BRT / 05:51 LA
