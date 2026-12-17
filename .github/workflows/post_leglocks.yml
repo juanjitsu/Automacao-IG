@@ -6,18 +6,18 @@ name: Instagram Auto Post (Leglocks)
 
 on:
   schedule:
-    - cron: "6 10 * * *"     # 02:06 LA (PST, UTC-8)
+    - cron: "0 2 * * *"    # 18:00 LA (PST, UTC-8)
+    - cron: "0 5 * * *"    # 21:00 LA (PST, UTC-8)
+    - cron: "2 11 * * *"    # 03:02 LA (PST, UTC-8)
+    - cron: "30 12 * * *"    # 04:30 LA (PST, UTC-8)
+    - cron: "51 13 * * *"    # 05:51 LA (PST, UTC-8)
+    - cron: "21 14 * * *"    # 06:21 LA (PST, UTC-8)
+    - cron: "0 16 * * *"    # 08:00 LA (PST, UTC-8)
+    - cron: "20 17 * * *"    # 09:20 LA (PST, UTC-8)
+    - cron: "35 20 * * *"    # 12:35 LA (PST, UTC-8)
+    - cron: "0 22 * * *"    # 14:00 LA (PST, UTC-8)
     - cron: "30 22 * * *"    # 14:30 LA (PST, UTC-8)
-    - cron: "27 10 * * *"    # 07:27 BRT / 02:27 LA
-    - cron: "2 11 * * *"     # 08:02 BRT / 03:02 LA
-    - cron: "51 13 * * *"    # 10:51 BRT / 05:51 LA
-    - cron: "21 14 * * *"    # 11:21 BRT / 06:21 LA
-    - cron: "9 16 * * *"     # 13:09 BRT / 08:09 LA
-    - cron: "37 18 * * *"    # 15:37 BRT / 10:37 LA
-    - cron: "29 19 * * *"    # 16:29 BRT / 11:29 LA
-    - cron: "52 21 * * *"    # 18:52 BRT / 13:52 LA
-    - cron: "17 23 * * *"    # 20:17 BRT / 15:17 LA
-    - cron: "45 0 * * *"     # 21:45 BRT / 16:45 LA
+    - cron: "40 23 * * *"    # 15:40 LA (PST, UTC-8)
   workflow_dispatch:
     inputs:
       modo:
