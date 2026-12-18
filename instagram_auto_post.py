@@ -624,6 +624,40 @@ def publicar(container_id):
     return r.json()
 
 
+# ---------- COMENTARIO FIXO DE CONVITE ----------
+# Depois de publicar, o script comenta um dos textos abaixo no proprio post.
+# A fixacao continua manual no app (a API nao tem endpoint para fixar).
+# Ativo so com COMENTARIO_FIXO=true no workflow. Falha aqui nao derruba o post.
+COMENTARIO_FIXO = os.environ.get("COMENTARIO_FIXO", "").lower() in ("1", "true", "yes")
+COMENTARIOS_FIXOS = [
+    "Gostou desse post? Siga @bjj_creative para mais conteúdo como esse. Ossss 🔥",
+    "Mais técnica assim todo dia no @bjj_creative 🥋 Segue aí! Oss",
+    "Curtiu? Siga o @bjj_creative pra não perder as próximas 👊",
+    "Se essa técnica te ajudou, o @bjj_creative tem mais disso. Bora treinar! 💪",
+    "Ossss 🙏 Quer mais conteúdo assim? Siga o @bjj_creative",
+    "Mais jiu-jitsu no @bjj_creative todo dia 🧠 Segue para não perder",
+    "Gostou? Então segue o @bjj_creative, tem muito mais por vir 🥋🔥",
+    "Salva esse e segue o @bjj_creative pra mais conteúdo como esse ⚡",
+    "Oss! Próximas técnicas no @bjj_creative, siga pra não perder 🎯",
+    "Conteúdo de jiu-jitsu todo dia no @bjj_creative. Segue aí! 🤙",
+]
+
+
+def comentar_fixo(media_id):
+    if not COMENTARIO_FIXO or not media_id:
+        return
+    texto = random.choice(COMENTARIOS_FIXOS)
+    endpoint = f"https://graph.instagram.com/{GRAPH_VERSION}/{media_id}/comments"
+    try:
+        r = requests.post(endpoint, data={"message": texto, "access_token": IG_ACCESS_TOKEN}, timeout=60)
+        if r.status_code == 200:
+            print(f"Comentário de convite publicado: {r.json().get('id')}")
+        else:
+            print(f"AVISO: comentário de convite recusado: HTTP {r.status_code} -> {r.text}")
+    except Exception as e:
+        print(f"AVISO: comentário de convite falhou ({e}).")
+
+
 # ---------- FLUXO PRINCIPAL ----------
 # ---------- RITMO DE POSTAGEM ----------
 # O cron do GitHub Actions e "melhor esforco": execucoes agendadas sao puladas
@@ -905,6 +939,7 @@ def main(somente_prioridade=False):
     media_id = (resultado or {}).get("id")
     if media_id:
         anotar_media_id(drive, todos_itens[0]["id"], media_id)
+        comentar_fixo(media_id)
 
     for item in todos_itens + grupo["thumbs"]:
         move_to_posted(drive, item["id"])
