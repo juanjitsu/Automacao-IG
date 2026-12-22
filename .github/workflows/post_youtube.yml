@@ -1,16 +1,16 @@
 name: YouTube Shorts Auto Post (BJJ)
 
 # Publica videos da pasta ja_postados_bjj.
-# 6 publicacoes automaticas por dia.
+# 6 publicacoes automaticas por dia (so videos), 09:17 12:17 15:17 18:17 20:17 22:17 Brasilia. 6 x 1.600 = 9.600 unidades: cabe no padrao de 10.000.
 
 on:
   schedule:
-    - cron: "17 13 * * *"
-    - cron: "17 16 * * *"
-    - cron: "17 19 * * *"
-    - cron: "17 22 * * *"
+    - cron: "17 12 * * *"
+    - cron: "17 15 * * *"
+    - cron: "17 18 * * *"
+    - cron: "17 21 * * *"
+    - cron: "17 23 * * *"
     - cron: "17 1 * * *"
-    - cron: "17 4 * * *"
 
   workflow_dispatch:
 
@@ -39,6 +39,7 @@ jobs:
       - name: Upload to YouTube
         env:
           GDRIVE_POSTED_FOLDER_ID: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
+          GDRIVE_FILA_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID_BJJ }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
