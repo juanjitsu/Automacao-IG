@@ -1,16 +1,25 @@
 name: YouTube Shorts Auto Post (BJJ)
 
 # Publica videos da pasta ja_postados_bjj.
-# 6 publicacoes automaticas por dia.
+# 15 publicacoes automaticas por dia (so videos). Exige cota de API maior que a padrao.
 
 on:
   schedule:
     - cron: "17 13 * * *"
-    - cron: "17 16 * * *"
-    - cron: "17 19 * * *"
-    - cron: "17 22 * * *"
-    - cron: "17 1 * * *"
-    - cron: "17 4 * * *"
+    - cron: "53 14 * * *"
+    - cron: "29 16 * * *"
+    - cron: "5 18 * * *"
+    - cron: "41 19 * * *"
+    - cron: "17 21 * * *"
+    - cron: "53 22 * * *"
+    - cron: "29 0 * * *"
+    - cron: "5 2 * * *"
+    - cron: "41 3 * * *"
+    - cron: "17 5 * * *"
+    - cron: "53 6 * * *"
+    - cron: "29 8 * * *"
+    - cron: "5 10 * * *"
+    - cron: "41 11 * * *"
 
   workflow_dispatch:
 
