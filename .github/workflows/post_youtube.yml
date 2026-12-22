@@ -39,6 +39,7 @@ jobs:
       - name: Upload to YouTube
         env:
           GDRIVE_POSTED_FOLDER_ID: ${{ secrets.GDRIVE_POSTED_FOLDER_ID_BJJ }}
+          GDRIVE_FILA_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID_BJJ }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}

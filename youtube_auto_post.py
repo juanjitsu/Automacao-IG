@@ -43,6 +43,8 @@ from google.auth.transport.requests import Request
 
 # ---------- CONFIG ----------
 GDRIVE_POSTED_FOLDER_ID = os.environ["GDRIVE_POSTED_FOLDER_ID"]
+# Fila de onde o Instagram tira os posts. Usada so quando ja_postados nao tem nada novo.
+GDRIVE_FILA_FOLDER_ID = os.environ.get("GDRIVE_FILA_FOLDER_ID", "")
 YT_CLIENT_ID = os.environ["YT_CLIENT_ID"]
 YT_CLIENT_SECRET = os.environ["YT_CLIENT_SECRET"]
 YT_REFRESH_TOKEN = os.environ["YT_REFRESH_TOKEN"]
@@ -117,9 +119,9 @@ def listar(drive, folder_id):
             return arquivos
 
 
-def proximo_grupo(drive):
+def proximo_grupo(drive, folder_id):
     """Primeiro grupo cujo primeiro item e video e ainda nao foi pro YouTube."""
-    arquivos = listar(drive, GDRIVE_POSTED_FOLDER_ID)
+    arquivos = listar(drive, folder_id)
     grupos = {}
     for f in arquivos:
         m = re.match(r"^(\d+)_", f["name"])
@@ -259,10 +261,19 @@ def subir(youtube, caminho, titulo, descricao):
 # ---------- MAIN ----------
 def main():
     drive = get_drive()
-    grupo = proximo_grupo(drive)
+    # 1) ja_postados: o que ja foi pro Instagram (ordem normal).
+    grupo = proximo_grupo(drive, GDRIVE_POSTED_FOLDER_ID)
+    origem = "ja_postados"
+    # 2) Se nao sobrou nada la, pega da fila. Nao move o arquivo: quando o
+    #    Instagram postar, ele move sozinho pra ja_postados, e a marca "yt"
+    #    (no proprio arquivo) impede que o YouTube suba de novo.
+    if not grupo and GDRIVE_FILA_FOLDER_ID:
+        grupo = proximo_grupo(drive, GDRIVE_FILA_FOLDER_ID)
+        origem = "fila"
     if not grupo:
-        print("Nada novo para subir no YouTube.")
+        print("Nada novo para subir no YouTube (ja_postados e fila vazias).")
         return
+    print(f"Origem: {origem}")
 
     video = grupo["video"]
     nome = video["name"]
